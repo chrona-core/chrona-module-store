@@ -1,71 +1,132 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import type { Release } from './catalog';
+import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import type { Comparison, Upstream } from './catalog';
 
-const recordPath = 'chrona-material.json';
-const safePath = (path: string) => path.split('/').every(part => /^[\w.-]+$/.test(part) &&
-  !['.', '..', '.git', 'node_modules'].includes(part.toLowerCase()));
+const disabled = process.platform === 'win32' ? 'NUL' : '/dev/null';
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TMPDIR|TEMP|TMP|LANG)$/i.test(key)));
+const storeHead = 'refs/chrona/store/upstream';
 
-export async function stageRepository(release: Release, stage: string) {
-  const git = Bun.which('git');
-  if (!git) throw new Error('Git is required to install official apps');
-  const directory = await mkdtemp(join(dirname(stage), 'store-git-'));
-  const signal = AbortSignal.timeout(20_000);
-  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, GIT_CONFIG_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null', GIT_TERMINAL_PROMPT: '0' };
-  async function run(args: string[]) {
-    const child = Bun.spawn([git!, '-c', 'credential.helper=', '-c', 'http.followRedirects=false', ...args], {
-      cwd: directory, env, signal, stdout: 'pipe', stderr: 'ignore',
+function git(directory: string, args: string[], options: { allow?: number; maxBuffer?: number; objects?: string } = {}) {
+  return new Promise<{ code: number; output: string }>((resolve, reject) => {
+    execFile('git', ['--no-replace-objects', '--no-optional-locks', '-c', `core.hooksPath=${disabled}`,
+      '-c', 'core.fsmonitor=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'credential.helper=',
+      '-c', 'http.followRedirects=false', '-c', 'protocol.ext.allow=never', ...args], {
+      cwd: directory, env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: disabled, GIT_TERMINAL_PROMPT: '0',
+        GIT_CEILING_DIRECTORIES: dirname(directory), GIT_LITERAL_PATHSPECS: '1',
+        ...(options.objects ? { GIT_OBJECT_DIRECTORY: options.objects } : {}) },
+      timeout: 30_000, maxBuffer: options.maxBuffer ?? 2 * 1024 * 1024,
+    }, (error, stdout) => {
+      if (!error) return resolve({ code: 0, output: stdout });
+      if (options.allow !== undefined && error.code === options.allow) return resolve({ code: options.allow, output: stdout });
+      const reason = error.code === 'ENOENT' ? 'Git is required for App Store' : `Git ${args[0]} failed`;
+      console.error(JSON.stringify({ component: 'store', event: 'git_failed', operation: args[0], code: error.code, signal: error.signal }));
+      reject(new Error(reason));
     });
-    const bytes = await new Response(child.stdout).bytes();
-    if (await child.exited !== 0) throw new Error(`Git ${args[0]} failed for ${release.name}`);
-    return bytes;
+  });
+}
+
+function initBare(directory: string, commit: string) {
+  return git(directory, ['init', '--bare', '--template=', `--object-format=${commit.length === 64 ? 'sha256' : 'sha1'}`]);
+}
+
+export async function fetchInstall(directory: string, url: string, commit: string) {
+  await initBare(directory, commit);
+  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', url, commit]);
+  const { output } = await git(directory, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}']);
+  if (output.trim() !== commit) throw new Error('Fetched commit differs from the official catalog');
+}
+
+export async function findOfficialMaterial(directory: string, release: { repository: string; commit: string }, exported: string) {
+  const algorithm = release.commit.length === 64 ? 'sha256' : 'sha1';
+  await initBare(directory, release.commit);
+  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', release.repository, 'refs/heads/main']);
+  const descriptor = await Bun.file(join(exported, 'chrona-material.json')).json() as { source: string[] };
+  const paths = descriptor.source;
+  const installed = new Map(await Promise.all(paths.map(async path => {
+    const entry = join(exported, path);
+    const [bytes, metadata] = await Promise.all([readFile(entry), lstat(entry)]);
+    const oid = createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+    return [path, `${metadata.mode & 0o111 ? '100755' : '100644'} blob ${oid}`] as const;
+  })));
+  const { output } = await git(directory, ['rev-list', '--max-count=32', 'FETCH_HEAD']);
+  for (const commit of output.trim().split('\n')) {
+    const tree = await git(directory, ['ls-tree', '-rz', commit, '--', ...paths]);
+    const entries = tree.output.split('\0').filter(Boolean);
+    if (entries.length === installed.size && entries.every(entry => {
+      const tab = entry.indexOf('\t');
+      return installed.get(entry.slice(tab + 1)) === entry.slice(0, tab);
+    })) return commit;
   }
-  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+}
+
+export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream) {
+  const directory = await mkdtemp(join(content, 'store-refs-'));
   try {
-    await run(['init', '--bare', '--template=']);
-    await run(['fetch', '--no-tags', '--depth=1', release.repository, release.commit]);
-    if (decode(await run(['rev-parse', 'FETCH_HEAD^{commit}'])).trim() !== release.commit) {
-      throw new Error('Fetched commit differs from the official catalog');
-    }
-    const entries = decode(await run(['ls-tree', '-rlz', release.commit])).split('\0');
-    const blobs = new Map<string, { id: string; size: number; executable: boolean }>();
-    for (const entry of entries) {
-      const match = /^(100644|100755) blob ([a-f0-9]{40}) +([0-9]+)\t(.*)$/s.exec(entry);
-      if (match) blobs.set(match[4]!, { id: match[2]!, size: Number(match[3]), executable: match[1] === '100755' });
-    }
-    const record = blobs.get(recordPath);
-    if (!record || record.size > 128 * 1024) throw new Error('Repository requires a valid chrona-material.json');
-    const recordBytes = await run(['cat-file', 'blob', record.id]);
-    const material = JSON.parse(decode(recordBytes));
-    if (material.schema !== 1 || !Array.isArray(material.source) || !Array.isArray(material.artifacts)) {
-      throw new Error('Invalid repository material record');
-    }
-    const paths: unknown[] = [...material.source, ...material.artifacts.map((artifact: { path?: unknown } | null) => artifact?.path)];
-    if (!paths.includes('module.json') || paths.length > 400 || new Set([recordPath, ...paths]).size !== paths.length + 1) {
-      throw new Error('Invalid repository material file list');
-    }
-    const selected = [recordPath, ...paths].map(path => {
-      if (typeof path !== 'string' || !safePath(path)) throw new Error('Invalid repository material path');
-      return path;
-    }).sort((left, right) => left.localeCompare(right));
-    const digest = createHash('sha256');
-    let bytes = 0;
-    for (const path of selected) {
-      const blob = blobs.get(path);
-      if (!blob) throw new Error(`Missing regular file in repository: ${path}`);
-      bytes += blob.size;
-      if (bytes > 130 * 1024 * 1024) throw new Error('Repository material exceeds the size limit');
-      const dest = join(stage, path);
-      await mkdir(dirname(dest), { recursive: true });
-      const contents = path === recordPath ? recordBytes : await run(['cat-file', 'blob', blob.id]);
-      const executable = process.platform !== 'win32' && blob.executable;
-      await writeFile(dest, contents, { mode: executable ? 0o755 : 0o644 });
-      digest.update(path).update('\0').update(`${executable ? '755' : '644'}:${contents.byteLength}:`).update(contents).update('\0');
-    }
-    return digest.digest('hex');
+    // Network Git uses a clean config while negotiating against the app's existing objects.
+    await initBare(directory, sourceCommit);
+    const { output: objectPath } = await git(repository, ['rev-parse', '--git-path', 'objects']);
+    const options = { objects: resolve(repository, objectPath.trimEnd()) };
+    const { output: previous } = await git(repository, ['for-each-ref', '--format=%(objectname)', storeHead]);
+    await git(directory, ['check-ref-format', `refs/heads/${branch}`]);
+    await git(directory, ['update-ref', 'refs/heads/installed', sourceCommit], options);
+    if (previous.trim()) await git(directory, ['update-ref', storeHead, previous.trim()], options);
+    await git(directory, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', url, `+refs/heads/${branch}:${storeHead}`], options);
+    const commit = (await git(directory, ['rev-parse', '--verify', `${storeHead}^{commit}`], options)).output.trim();
+    await git(repository, ['update-ref', storeHead, commit]);
+    return commit;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+export async function ensureUpstream(repository: string, { url, branch }: Upstream) {
+  const expectedFetch = `+refs/heads/${branch}:refs/remotes/upstream/${branch}`;
+  const urls = await git(repository, ['remote', 'get-url', '--all', 'upstream'], { allow: 2 });
+  const fetches = await git(repository, ['config', '--get-all', 'remote.upstream.fetch'], { allow: 1 });
+  if (urls.code === 2 && fetches.code === 1 && !(await git(repository, ['remote'])).output.split('\n').includes('upstream')) {
+    await git(repository, ['remote', 'add', '-t', branch, 'upstream', url]);
+    return true;
+  }
+  return urls.output.trim() === url && fetches.output.trim() === expectedFetch;
+}
+
+export async function isAncestor(repository: string, before: string, after: string) {
+  return (await git(repository, ['merge-base', '--is-ancestor', before, after], { allow: 1 })).code === 0;
+}
+
+export async function workspaceState(repository: string) {
+  const { output } = await git(repository, ['rev-parse', '--verify', 'HEAD^{commit}']);
+  const status = await git(repository, ['status', '--porcelain=v1', '--untracked-files=normal', '--ignore-submodules=none']);
+  return { head: output.trim(), dirty: status.output.length > 0 };
+}
+
+export async function compareCommits(repository: string, before: string, after: string) {
+  const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames'];
+  const { output } = await git(repository, [...args, '--name-status', '-z', before, after, '--']);
+  const entries = output ? output.slice(0, -1).split('\0') : [];
+  const files: Comparison[] = [];
+  let previews = 0;
+  let previewBytes = 0;
+  for (let index = 0; index < entries.length; index += 2) {
+    const code = entries[index];
+    const file: Comparison = { path: entries[index + 1]!, status: code === 'A' ? 'added' : code === 'D' ? 'removed' : 'changed' };
+    if (file.status === 'changed' && previews < 8 && previewBytes < 32 * 1024) {
+      previews++;
+      try {
+        const patch = (await git(repository, [...args, before, after, '--', file.path], { maxBuffer: 32 * 1024 })).output;
+        const bytes = Buffer.byteLength(patch);
+        if (patch.includes('\n@@') && previewBytes + bytes <= 32 * 1024) {
+          file.patch = patch;
+          previewBytes += bytes;
+        }
+      } catch (error) {
+        console.error(JSON.stringify({ component: 'store', event: 'preview_failed', error: String(error) }));
+      }
+    }
+    files.push(file);
+  }
+  return files;
 }

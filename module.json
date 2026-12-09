@@ -6,30 +6,246 @@
   "keepAlive": true,
   "content": true,
   "admin": true,
-  "uses": ["web.page-set", "modules.list", "modules.submit", "modules.receipt"],
-  "data": { "schema": 1 },
+  "uses": [
+    "web.page-set",
+    "modules.list",
+    "modules.submit",
+    "modules.receipt",
+    "modules.remove",
+    "modules.admit",
+    "modules.source"
+  ],
+  "data": {
+    "schema": 1
+  },
   "tools": [
     {
       "name": "catalog",
       "description": "Read the built-in official repository catalog and the current installation status.",
-      "visibility": ["owner"],
+      "visibility": [
+        "owner"
+      ],
       "agentCallable": false,
       "readOnly": true,
-      "parameters": { "type": "object", "properties": {} },
-      "output": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object" } } }, "required": ["items"] }
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
     },
     {
       "name": "install",
       "description": "Submit a selected official repository commit for Chrona's installation checks and approval.",
-      "visibility": ["owner"],
+      "visibility": [
+        "owner"
+      ],
       "agentCallable": false,
       "idempotent": true,
       "parameters": {
         "type": "object",
-        "properties": { "name": { "type": "string" }, "commit": { "type": "string" } },
-        "required": ["name", "commit"]
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "commit"
+        ]
       },
-      "output": { "type": "object", "properties": { "item": { "type": "object" } }, "required": ["item"] }
+      "output": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "item"
+        ]
+      }
+    },
+    {
+      "name": "uninstall",
+      "description": "Request Chrona's standard removal approval for an installed catalog application.",
+      "visibility": [
+        "owner"
+      ],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "moduleId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "moduleId"
+        ]
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "approvalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approvalId"
+        ]
+      }
+    },
+    {
+      "name": "check-update",
+      "description": "Fetch the official Git branch and inspect the installed commit and workspace for one app.",
+      "visibility": [
+        "owner"
+      ],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "output": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "update",
+      "description": "Submit an official update against a verified installed baseline.",
+      "visibility": [
+        "owner"
+      ],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "moduleId": {
+            "type": "string"
+          },
+          "activeHash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "commit",
+          "moduleId",
+          "activeHash"
+        ]
+      },
+      "output": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "compare",
+      "description": "Compare the installed source commit with the checked official commit in the app Git workspace.",
+      "visibility": [
+        "owner"
+      ],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "moduleId": {
+            "type": "string"
+          },
+          "activeHash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "commit",
+          "moduleId",
+          "activeHash"
+        ]
+      },
+      "output": {
+        "type": "object"
+      }
+    },
+    {
+      "name": "workspace",
+      "description": "Open an installed application's canonical Git workspace at the selected active version.",
+      "visibility": ["owner"],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "moduleId": { "type": "string" },
+          "activeHash": { "type": "string" }
+        },
+        "required": ["name", "moduleId", "activeHash"]
+      },
+      "output": { "type": "object" }
+    },
+    {
+      "name": "export",
+      "description": "Export the exact installed material into a new private host directory.",
+      "visibility": [
+        "owner"
+      ],
+      "agentCallable": false,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "moduleId": {
+            "type": "string"
+          },
+          "activeHash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "moduleId",
+          "activeHash"
+        ]
+      },
+      "output": {
+        "type": "object"
+      }
     }
   ]
 }

@@ -1,6 +1,71 @@
 {
   "schema": 1,
   "applications": {
+    "author": {
+      "repository": "https://github.com/chrona-core/chrona-module-author",
+      "title": "Author",
+      "titleZh": "应用开发",
+      "description": "创建、检查和提交 Chrona 应用材料。",
+      "descriptionEn": "Create, inspect, and submit Chrona application materials.",
+      "category": "Developer tools",
+      "categoryZh": "开发工具",
+      "requires": [],
+      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
+      "unavailableEn": "The public manifest uses an older Chrona contract.",
+      "commit": "ae49a17d7669fc889b4a92933fa66f7a67bbba2f"
+    },
+    "chat": {
+      "repository": "https://github.com/chrona-core/chrona-module-chat",
+      "title": "Chat",
+      "titleZh": "对话",
+      "description": "使用已配置的提供方聊天并继续私有会话。",
+      "descriptionEn": "Chat with configured providers and continue private conversations.",
+      "category": "Core",
+      "categoryZh": "核心组件",
+      "requires": [
+        "web"
+      ],
+      "commit": "8a10ac1fa0ae402265bfd229314304d06d713efc"
+    },
+    "codex": {
+      "repository": "https://github.com/chrona-core/chrona-module-codex",
+      "title": "Codex",
+      "titleZh": "Codex",
+      "description": "通过本机 Codex CLI 运行对话。",
+      "descriptionEn": "Run conversations through a local Codex CLI.",
+      "category": "Providers",
+      "categoryZh": "执行提供方",
+      "requires": [],
+      "unavailable": "公开仓库提供源码，安装需要已构建的模块发行材料。",
+      "unavailableEn": "The public repository provides source. A built module release is required.",
+      "commit": "9a41f47f1ad9b617ad8a3a8dee4f2f6a52f74f71"
+    },
+    "device-access": {
+      "repository": "https://github.com/chrona-core/chrona-module-device-access",
+      "title": "Device Access",
+      "titleZh": "设备访问",
+      "description": "连接设备并管理对设备能力的访问。",
+      "descriptionEn": "Link a device and manage access to its capabilities.",
+      "category": "Connectivity",
+      "categoryZh": "连接",
+      "requires": [
+        "web"
+      ],
+      "unavailable": "安装需要包含平台辅助程序的构建发行材料。",
+      "unavailableEn": "Installation requires a built release with the platform helper.",
+      "commit": "863a0ee407b01ccd83506dc951d3471eb96e0d85"
+    },
+    "direct": {
+      "repository": "https://github.com/chrona-core/chrona-module-direct",
+      "title": "Direct",
+      "titleZh": "直连模型",
+      "description": "直连兼容 OpenAI 的模型 API。",
+      "descriptionEn": "Connect directly to an OpenAI-compatible model API.",
+      "category": "Providers",
+      "categoryZh": "执行提供方",
+      "requires": [],
+      "commit": "0431e5968010f7d939201d667946c4cd592f139b"
+    },
     "files": {
       "repository": "https://github.com/chrona-core/chrona-module-files",
       "title": "Files",
@@ -18,6 +83,47 @@
       "unavailable": "公开仓库中的版本仍需适配当前 Web。",
       "unavailableEn": "The public version needs an update for the current Web app."
     },
+    "mcp": {
+      "repository": "https://github.com/chrona-core/chrona-module-mcp",
+      "title": "MCP",
+      "titleZh": "MCP",
+      "description": "为所有者的 Agent 提供经过认证的 MCP 端点。",
+      "descriptionEn": "Expose an authenticated MCP endpoint for the owner’s agents.",
+      "category": "Developer tools",
+      "categoryZh": "开发工具",
+      "requires": [],
+      "unavailable": "公开版本使用旧版模块契约，且无安装材料清单。",
+      "unavailableEn": "The public manifest uses an older contract and has no installation material record.",
+      "commit": "9b2e425aa2073ff3efc5f2945bebcc071bae621f"
+    },
+    "memory-local": {
+      "repository": "https://github.com/chrona-core/chrona-module-memory-local",
+      "title": "Local Memory",
+      "titleZh": "本地记忆",
+      "description": "在本地 SQLite 数据库中保存和检索记忆。",
+      "descriptionEn": "Store and recall memories in a local SQLite database.",
+      "category": "Productivity",
+      "categoryZh": "效率工具",
+      "requires": [],
+      "unavailable": "此归档模块使用旧版 Chrona 契约。",
+      "unavailableEn": "This archived module uses an older Chrona contract.",
+      "commit": "c2353f20718f1b08756bca10259e979592cde3ca"
+    },
+    "mind": {
+      "repository": "https://github.com/chrona-core/chrona-module-mind",
+      "title": "Mind",
+      "titleZh": "Mind",
+      "description": "跟踪目标、偏好和后续工作。",
+      "descriptionEn": "Track goals, preferences, and follow-up work.",
+      "category": "Productivity",
+      "categoryZh": "效率工具",
+      "requires": [
+        "web"
+      ],
+      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
+      "unavailableEn": "The public manifest uses an older Chrona contract.",
+      "commit": "822babafa1a95845aa069d6ce2dd927e55af4ac6"
+    },
     "notify": {
       "repository": "https://github.com/chrona-core/chrona-module-notify",
       "commit": "6630a7b52fe81e16a270a5d64a22db1fda1e34a5",
@@ -30,6 +136,86 @@
       "requires": [],
       "unavailable": "公开仓库中的版本仍需适配当前 Chrona。",
       "unavailableEn": "The public version needs an update for the current Chrona runtime."
+    },
+    "pi": {
+      "repository": "https://github.com/chrona-core/chrona-module-pi",
+      "title": "Pi",
+      "titleZh": "Pi",
+      "description": "通过本机 Pi 可执行文件运行对话和 Agent 任务。",
+      "descriptionEn": "Run conversations and agent work through a local Pi executable.",
+      "category": "Providers",
+      "categoryZh": "执行提供方",
+      "requires": [],
+      "commit": "b2cc9f05a225f11031fa692c6924b81337f837a1"
+    },
+    "qq": {
+      "repository": "https://github.com/chrona-core/chrona-module-qq",
+      "title": "QQ",
+      "titleZh": "QQ",
+      "description": "在 QQ 中接收私聊和通知。",
+      "descriptionEn": "Connect private conversations and notifications to QQ.",
+      "category": "Connectivity",
+      "categoryZh": "连接",
+      "requires": [
+        "chat",
+        "notify"
+      ],
+      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
+      "unavailableEn": "The public manifest uses an older Chrona contract.",
+      "commit": "d78c2059c6ee638e8411bc766e31bb105406b855"
+    },
+    "remind": {
+      "repository": "https://github.com/chrona-core/chrona-module-remind",
+      "title": "Reminders",
+      "titleZh": "提醒",
+      "description": "创建一次性或重复提醒。",
+      "descriptionEn": "Schedule one-time or repeating reminders.",
+      "category": "Productivity",
+      "categoryZh": "效率工具",
+      "requires": [
+        "web",
+        "notify"
+      ],
+      "unavailable": "公开版本使用旧版模块契约，且无安装材料清单。",
+      "unavailableEn": "The public manifest uses an older contract and has no installation material record.",
+      "commit": "21a56eb59508c4e04ca842a0094edc0b9afb1b61"
+    },
+    "remote": {
+      "repository": "https://github.com/chrona-core/chrona-module-remote",
+      "title": "Remote",
+      "titleZh": "远程执行",
+      "description": "通过远程 Chrona Provider daemon 使用 Pi 或 Codex。",
+      "descriptionEn": "Use Pi or Codex through a remote Chrona provider daemon.",
+      "category": "Providers",
+      "categoryZh": "执行提供方",
+      "requires": [],
+      "unavailable": "公开仓库提供源码，安装需要已构建的模块发行材料。",
+      "unavailableEn": "The public repository provides source. A built module release is required.",
+      "commit": "bbec07fe0671b809388dad9ed60a0aa97e4dbfb3"
+    },
+    "store": {
+      "repository": "https://github.com/chrona-core/chrona-module-store",
+      "title": "App Store",
+      "titleZh": "应用商店",
+      "description": "浏览 Chrona 官方应用目录并申请安装。",
+      "descriptionEn": "Browse the official Chrona catalog and request installations.",
+      "category": "Core",
+      "categoryZh": "核心组件",
+      "requires": [
+        "web"
+      ],
+      "commit": "07ba1fd47b3b71a46e031668dd3cb5883131f2c1"
+    },
+    "web": {
+      "repository": "https://github.com/chrona-core/chrona-module-web",
+      "title": "Web",
+      "titleZh": "网页界面",
+      "description": "在浏览器中访问 Chrona 应用、设置和活动。",
+      "descriptionEn": "Open the Chrona browser interface for apps, settings, and activity.",
+      "category": "Core",
+      "categoryZh": "核心组件",
+      "requires": [],
+      "commit": "9467ea4b053206354e89a2ab0b1191fa5ca1b9b2"
     }
   }
 }

@@ -15,12 +15,31 @@ export type Release = {
   requirementsEn?: string;
 };
 
+export type Upstream = { url: string; branch: string };
+export type Workspace = { repository: string; sourceCommit: string; upstream: Upstream;
+  origin?: 'host' | 'store'; upstreamConfigured?: boolean };
+
 export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn'> & {
   missing: string[];
   status: 'available' | 'unavailable' | 'checking' | 'pending_approval' | 'installed' | 'inactive' | 'rejected' | 'unconfirmed';
   approvalId?: string;
+  removableModuleId?: string;
+  activeHash?: string;
+  latestCommit?: string;
+  officialUrl?: string;
+  workspace?: Workspace;
+  submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
+  update?: 'unchecked' | 'current' | 'available' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed';
+  updateError?: string;
 };
 
+export type Comparison = {
+  path: string;
+  status: 'added' | 'removed' | 'changed';
+  patch?: string;
+};
+
+export const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const slug = /^[a-z][a-z0-9-]{1,40}$/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !!value.trim();
@@ -34,7 +53,7 @@ export function readCatalog(value: unknown): Release[] {
       !optionalText(entry.requirements) || !optionalText(entry.requirementsEn) ||
       !optionalText(entry.unavailable) || !optionalText(entry.unavailableEn) ||
       typeof entry.repository !== 'string' || !/^https:\/\/github\.com\/chrona-core\/chrona-module-[a-z0-9-]+$/.test(entry.repository) ||
-      typeof entry.commit !== 'string' || !/^[a-f0-9]{40}$/.test(entry.commit) ||
+      typeof entry.commit !== 'string' || !commitId.test(entry.commit) ||
       !Array.isArray(entry.requires) || !entry.requires.every(dep => typeof dep === 'string' && slug.test(dep) && dep !== name)) {
       throw new Error(`Invalid catalog entry: ${name}`);
     }
