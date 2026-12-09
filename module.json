@@ -1,0 +1,35 @@
+{
+  "name": "store",
+  "description": "Browse the official Chrona application catalog and request installation.",
+  "entry": "index.ts",
+  "activated": true,
+  "keepAlive": true,
+  "content": true,
+  "admin": true,
+  "uses": ["web.page-set", "modules.list", "modules.submit", "modules.receipt"],
+  "data": { "schema": 1 },
+  "tools": [
+    {
+      "name": "catalog",
+      "description": "Read the built-in official repository catalog and the current installation status.",
+      "visibility": ["owner"],
+      "agentCallable": false,
+      "readOnly": true,
+      "parameters": { "type": "object", "properties": {} },
+      "output": { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object" } } }, "required": ["items"] }
+    },
+    {
+      "name": "install",
+      "description": "Submit a selected official repository commit for Chrona's installation checks and approval.",
+      "visibility": ["owner"],
+      "agentCallable": false,
+      "idempotent": true,
+      "parameters": {
+        "type": "object",
+        "properties": { "name": { "type": "string" }, "commit": { "type": "string" } },
+        "required": ["name", "commit"]
+      },
+      "output": { "type": "object", "properties": { "item": { "type": "object" } }, "required": ["item"] }
+    }
+  ]
+}

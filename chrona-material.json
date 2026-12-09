@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "source": [
+    "README.md",
+    "build.ts",
+    "bun.lock",
+    "catalog.json",
+    "index.ts",
+    "module.json",
+    "package.json",
+    "src/App.tsx",
+    "src/catalog.ts",
+    "src/repository.ts"
+  ],
+  "artifacts": [
+    {
+      "path": "dist/page.js",
+      "sha256": "6625121aa44d3cc0f156e23625b5d24cf55ff6242289bf47f38157dfc56ee4b0"
+    }
+  ],
+  "build": {
+    "commands": [
+      "bun run build"
+    ],
+    "toolchain": "Bun 1.4.4",
+    "target": "browser"
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "applications": {
+    "files": {
+      "repository": "https://github.com/chrona-core/chrona-module-files",
+      "title": "Files",
+      "titleZh": "文件",
+      "description": "在浏览器中浏览、编辑和整理文档，并查看文件历史。",
+      "descriptionEn": "Browse, edit, and organize documents and view file history.",
+      "category": "Productivity",
+      "categoryZh": "效率工具",
+      "requires": [
+        "web"
+      ],
+      "requirements": "需要已启用的 Web 应用。",
+      "requirementsEn": "Requires an active Web app.",
+      "commit": "f9baa5df32c092ed839a0d933b5ceaff323ea1e7",
+      "unavailable": "公开仓库中的版本仍需适配当前 Web。",
+      "unavailableEn": "The public version needs an update for the current Web app."
+    },
+    "notify": {
+      "repository": "https://github.com/chrona-core/chrona-module-notify",
+      "commit": "6630a7b52fe81e16a270a5d64a22db1fda1e34a5",
+      "title": "Notifications",
+      "titleZh": "通知",
+      "description": "统一管理通知、免打扰时段和投递渠道。",
+      "descriptionEn": "Manage notifications, quiet hours, and delivery channels.",
+      "category": "Productivity",
+      "categoryZh": "效率工具",
+      "requires": [],
+      "unavailable": "公开仓库中的版本仍需适配当前 Chrona。",
+      "unavailableEn": "The public version needs an update for the current Chrona runtime."
+    }
+  }
+}

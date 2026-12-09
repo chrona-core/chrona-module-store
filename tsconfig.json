@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "typeRoots": ["../chrona-module-web/node_modules/@types", "../Chrona/node_modules/@types"],
+    "paths": {
+      "chrona": ["../Chrona/packages/app-sdk/sdk.d.ts"],
+      "@chrona/web-ui": ["../chrona-module-web/sdk/web-ui.d.ts"],
+      "@chrona/web-ui/build-page": ["../chrona-module-web/sdk/build-page.js"],
+      "react": ["../chrona-module-web/node_modules/@types/react"],
+      "react/jsx-runtime": ["../chrona-module-web/node_modules/@types/react/jsx-runtime"]
+    }
+  },
+  "include": ["index.ts", "src", "*.test.ts"]
+}
