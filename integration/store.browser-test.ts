@@ -36,6 +36,8 @@ test('[JOURNEY-018] [WEB-041] [WEB-062] [STORE-001] [STORE-002] [STORE-004] [STO
     const catalog = await Bun.file(join(internal, 'catalog.json')).json();
     Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
+    catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
+      unavailable: 'Fixture release is unavailable.', unavailableEn: 'Fixture release is unavailable.' };
     await Bun.write(join(internal, 'catalog.json'), JSON.stringify(catalog));
     const storeSource = join(instance.root, 'store-git-source');
     const webSource = join(instance.root, 'web-git-source');
@@ -95,11 +97,11 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
     await expect(page.locator('.ui-item-list > li')).toHaveCount(Object.keys(catalog.applications).length);
     await expect(page.getByRole('button', { name: 'Install Direct' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Device Access Unavailable/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Unavailable fixture Unavailable/ })).toBeVisible();
     await page.goto(`${instance.origin}/apps`);
     await explore.click();
-    await page.getByRole('button', { name: /^Notifications Unavailable/ }).click();
-    await expect(page.getByText('The public version needs an update for the current Chrona runtime.')).toBeVisible();
+    await page.getByRole('button', { name: /^Unavailable fixture Unavailable/ }).click();
+    await expect(page.getByText('Fixture release is unavailable.')).toBeVisible();
     await page.getByRole('button', { name: 'Install Missing commit' }).click();
     await expect(page.getByRole('alert')).toContainText('Git fetch failed');
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
