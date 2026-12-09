@@ -10,9 +10,7 @@
       "category": "Developer tools",
       "categoryZh": "开发工具",
       "requires": [],
-      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
-      "unavailableEn": "The public manifest uses an older Chrona contract.",
-      "commit": "ae49a17d7669fc889b4a92933fa66f7a67bbba2f"
+      "commit": "715aba0d125983d8aba56e53f0363de9cf682ac2"
     },
     "chat": {
       "repository": "https://github.com/chrona-core/chrona-module-chat",
@@ -25,7 +23,7 @@
       "requires": [
         "web"
       ],
-      "commit": "8a10ac1fa0ae402265bfd229314304d06d713efc"
+      "commit": "1bd68d5d346b2d9fcdc2ee5048e81146fff4e4dc"
     },
     "codex": {
       "repository": "https://github.com/chrona-core/chrona-module-codex",
@@ -51,9 +49,7 @@
       "requires": [
         "web"
       ],
-      "unavailable": "安装需要包含平台辅助程序的构建发行材料。",
-      "unavailableEn": "Installation requires a built release with the platform helper.",
-      "commit": "863a0ee407b01ccd83506dc951d3471eb96e0d85"
+      "commit": "e685e8fd5c6833d8f112a0c72e501b3db9f15e35"
     },
     "direct": {
       "repository": "https://github.com/chrona-core/chrona-module-direct",
@@ -79,9 +75,7 @@
       ],
       "requirements": "需要已启用的 Web 应用。",
       "requirementsEn": "Requires an active Web app.",
-      "commit": "f9baa5df32c092ed839a0d933b5ceaff323ea1e7",
-      "unavailable": "公开仓库中的版本仍需适配当前 Web。",
-      "unavailableEn": "The public version needs an update for the current Web app."
+      "commit": "0acf3de361a8021f7b27abc476e034dcf560ee06"
     },
     "mcp": {
       "repository": "https://github.com/chrona-core/chrona-module-mcp",
@@ -92,9 +86,7 @@
       "category": "Developer tools",
       "categoryZh": "开发工具",
       "requires": [],
-      "unavailable": "公开版本使用旧版模块契约，且无安装材料清单。",
-      "unavailableEn": "The public manifest uses an older contract and has no installation material record.",
-      "commit": "9b2e425aa2073ff3efc5f2945bebcc071bae621f"
+      "commit": "dcc5106eef6bdbdf5e46a45a86f15c941bc80e95"
     },
     "memory-local": {
       "repository": "https://github.com/chrona-core/chrona-module-memory-local",
@@ -105,9 +97,7 @@
       "category": "Productivity",
       "categoryZh": "效率工具",
       "requires": [],
-      "unavailable": "此归档模块使用旧版 Chrona 契约。",
-      "unavailableEn": "This archived module uses an older Chrona contract.",
-      "commit": "c2353f20718f1b08756bca10259e979592cde3ca"
+      "commit": "8705f31b119426d3c59e6a0d07345a40a9a6d693"
     },
     "mind": {
       "repository": "https://github.com/chrona-core/chrona-module-mind",
@@ -120,22 +110,18 @@
       "requires": [
         "web"
       ],
-      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
-      "unavailableEn": "The public manifest uses an older Chrona contract.",
-      "commit": "822babafa1a95845aa069d6ce2dd927e55af4ac6"
+      "commit": "4cf425d74bfe9ed75a54d6411262a5f19c17aa40"
     },
     "notify": {
       "repository": "https://github.com/chrona-core/chrona-module-notify",
-      "commit": "6630a7b52fe81e16a270a5d64a22db1fda1e34a5",
+      "commit": "e39fbf214f1074af86f403a256226ff42a37d60a",
       "title": "Notifications",
       "titleZh": "通知",
       "description": "统一管理通知、免打扰时段和投递渠道。",
       "descriptionEn": "Manage notifications, quiet hours, and delivery channels.",
       "category": "Productivity",
       "categoryZh": "效率工具",
-      "requires": [],
-      "unavailable": "公开仓库中的版本仍需适配当前 Chrona。",
-      "unavailableEn": "The public version needs an update for the current Chrona runtime."
+      "requires": []
     },
     "pi": {
       "repository": "https://github.com/chrona-core/chrona-module-pi",
@@ -146,7 +132,7 @@
       "category": "Providers",
       "categoryZh": "执行提供方",
       "requires": [],
-      "commit": "b2cc9f05a225f11031fa692c6924b81337f837a1"
+      "commit": "7c843edb12073c751ab4ae897d1d3bd56e7ebc76"
     },
     "qq": {
       "repository": "https://github.com/chrona-core/chrona-module-qq",
@@ -160,9 +146,7 @@
         "chat",
         "notify"
       ],
-      "unavailable": "公开版本的模块清单使用旧版 Chrona 契约。",
-      "unavailableEn": "The public manifest uses an older Chrona contract.",
-      "commit": "d78c2059c6ee638e8411bc766e31bb105406b855"
+      "commit": "1c603ba70c4440545ce2623a39d458999a8f0ce3"
     },
     "remind": {
       "repository": "https://github.com/chrona-core/chrona-module-remind",
@@ -176,9 +160,7 @@
         "web",
         "notify"
       ],
-      "unavailable": "公开版本使用旧版模块契约，且无安装材料清单。",
-      "unavailableEn": "The public manifest uses an older contract and has no installation material record.",
-      "commit": "21a56eb59508c4e04ca842a0094edc0b9afb1b61"
+      "commit": "51bbe938f01be9244e4c172350571f2ddd0c7f3b"
     },
     "remote": {
       "repository": "https://github.com/chrona-core/chrona-module-remote",
@@ -189,9 +171,7 @@
       "category": "Providers",
       "categoryZh": "执行提供方",
       "requires": [],
-      "unavailable": "公开仓库提供源码，安装需要已构建的模块发行材料。",
-      "unavailableEn": "The public repository provides source. A built module release is required.",
-      "commit": "bbec07fe0671b809388dad9ed60a0aa97e4dbfb3"
+      "commit": "2bb5221075c8e54e634aa62c989a91aa0126f622"
     },
     "store": {
       "repository": "https://github.com/chrona-core/chrona-module-store",
@@ -204,7 +184,7 @@
       "requires": [
         "web"
       ],
-      "commit": "07ba1fd47b3b71a46e031668dd3cb5883131f2c1"
+      "commit": "0f2e787facafc9d7e131a37ba40be9209a1def00"
     },
     "web": {
       "repository": "https://github.com/chrona-core/chrona-module-web",
@@ -215,7 +195,7 @@
       "category": "Core",
       "categoryZh": "核心组件",
       "requires": [],
-      "commit": "9467ea4b053206354e89a2ab0b1191fa5ca1b9b2"
+      "commit": "7bacd2bbececdb027a1e45c0fdef5ef754ee57c6"
     }
   }
 }
