@@ -83,7 +83,9 @@ on('activated', async () => {
   const web = chrona.dependencies.web;
   if (!web) throw new Error('App Store requires Web');
   await chrona.call({ moduleId: web, tool: 'page-set' }, {
-    id: 'main', title: 'App Store', layout: 'document', tools: ['catalog', 'install'],
+    id: 'main', title: 'App Store', description: 'Browse official apps, install them, and check for updates.',
+    localizations: { 'zh-CN': { title: '应用商店', description: '浏览官方应用，安装应用并检查更新。' } },
+    layout: 'document', tools: ['catalog', 'install'],
     javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(),
   });
   return {};
