@@ -24,9 +24,9 @@ export async function admit(target: Target, key: string) {
   }, { key })).admissionId;
 }
 
-export async function existingReceipt(key: string) {
+export async function existingReceipt(key: string, admissionId?: string, receiptId?: string) {
   try {
-    return await chrona.call('modules.receipt', { requestKey: key });
+    return await chrona.call('modules.receipt', receiptId ? { receiptId } : { requestKey: key, ...(admissionId ? { admissionId } : {}) });
   } catch (error) {
     if (error instanceof ModelError && error.code === 'not_found') return undefined;
     throw error;
@@ -61,23 +61,26 @@ export function rememberReceipt(request: Request, receipt: Receipt) {
   if (receipt.requestKey !== request.key || receipt.admissionId !== request.admissionId ||
     receipt.submitter.moduleId !== chrona.self.moduleId || receipt.submitter.hash !== request.submitterHash ||
     member.name !== request.name || (request.moduleId !== null && member.moduleId !== request.moduleId) ||
-    member.expectedActiveHash !== request.baseline || member.sourceCommit !== request.commitId) {
+    member.expectedActiveHash !== request.baseline ||
+    member.sourceCommit !== (request.commitId.startsWith('material:') ? undefined : request.commitId)) {
     throw new ModelError('conflict', 'Submission receipt does not match the selected Git commit and baseline');
   }
   const json = JSON.stringify(receipt);
-  db.query('UPDATE git_submissions SET receiptJson=? WHERE key=?').run(json, request.key);
-  request.receiptJson = json;
+  if (request.receiptJson !== json) {
+    db.query('UPDATE git_submissions SET receiptJson=? WHERE key=?').run(json, request.key);
+    request.receiptJson = json;
+  }
   return receipt;
 }
 
 export async function observe(request: Request) {
   const saved = request.receiptJson ? JSON.parse(request.receiptJson) as Receipt : undefined;
-  // Chrona scopes a submitter's receipt lookup to its approved application version.
-  if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError || request.submitterHash !== chrona.self.hash) {
+  if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError) {
     return { request, receipt: saved };
   }
-  const receipt = await existingReceipt(request.key);
+  const receipt = await existingReceipt(request.key, request.admissionId, saved?.receiptId);
   if (receipt) return { request, receipt: rememberReceipt(request, receipt) };
+  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved };
   const call = await callStatus(request.key);
   if (call?.status === 'failed') {
     const error = call.error ?? 'The Chrona submission failed before a candidate receipt was created.';

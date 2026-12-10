@@ -52,7 +52,7 @@
       "readOnly": true,
       "parameters": {
         "type": "object",
-        "properties": { "library": { "type": "boolean" } }
+        "properties": { "library": { "type": "boolean" }, "official": { "type": "boolean" } }
       },
       "output": {
         "type": "object",

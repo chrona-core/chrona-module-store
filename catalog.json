@@ -80,6 +80,8 @@
       "categoryZh": "执行提供方",
       "icon": "zap",
       "requires": [],
+      "requirements": "需要兼容 OpenAI 的服务地址、API Key 和模型 ID。",
+      "requirementsEn": "Requires an OpenAI-compatible endpoint, API key, and model ID.",
       "commit": "0431e5968010f7d939201d667946c4cd592f139b"
     },
     "files": {
@@ -158,6 +160,8 @@
       "categoryZh": "执行提供方",
       "icon": "cpu",
       "requires": [],
+      "requirements": "需要在 Chrona 主机安装 Pi 并完成模型认证。",
+      "requirementsEn": "Requires Pi on the Chrona host and model authentication.",
       "commit": "7c843edb12073c751ab4ae897d1d3bd56e7ebc76"
     },
     "qq": {
@@ -200,6 +204,8 @@
       "categoryZh": "执行提供方",
       "icon": "server",
       "requires": [],
+      "requirements": "需要可访问的 Chrona Provider daemon 地址和配对凭据。",
+      "requirementsEn": "Requires a reachable Chrona Provider daemon and pairing credentials.",
       "commit": "2bb5221075c8e54e634aa62c989a91aa0126f622"
     },
     "store": {

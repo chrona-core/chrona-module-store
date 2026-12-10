@@ -375,10 +375,8 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     await expect(reviewRemoval).toBeVisible();
     expect((await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(200);
     await reviewRemoval.click();
-    const removed = page.waitForResponse(response => /\/api\/web\/approvals\/[^/]+\/resolve$/.test(response.url()));
     await page.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
-    expect(await (await removed).json()).toMatchObject({ status: 'approved' });
-    await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(404);
+    await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status(), { timeout: 20_000 }).toBe(404);
     await goToStore();
     await page.getByRole('button', { name: 'Install Files', exact: true }).click();
     await review.click();

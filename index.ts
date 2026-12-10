@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
@@ -12,6 +12,23 @@ import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, re
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
 const inFlight = new Set<string>();
+const localCommit = (commit: string) => `material:${commit}`;
+const materialRequest = (request: Request) => request.commitId.startsWith('material:');
+
+async function localRelease(release: Release) {
+  if (release.custom) return;
+  for (const root of [process.env.CHRONA_MODULE_RESOURCES, process.env.CHRONA_BUNDLED_MODULE_RESOURCES]) {
+    if (!root) continue;
+    const dir = join(root, release.name);
+    try {
+      const stat = await lstat(dir);
+      if (!stat.isDirectory()) throw new ModelError('invalid', `Invalid local release directory: ${release.name}`);
+      return dir;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
 type Submission = { key: string; request?: Request; receipt?: Receipt; call?: CallState };
 const running = (call?: CallState) => call && ['queued', 'running', 'waiting'].includes(call.status);
 const resumable = ({ request, receipt, call }: Submission) =>
@@ -23,14 +40,11 @@ async function releases() {
 
 async function savedSubmission(request: Request): Promise<Submission> {
   const observed = await observe(request);
-  if (request.baseline === null && (observed.receipt || request.callError)) {
-    await rm(join(chrona.paths.content, stageName(request.key)), { recursive: true, force: true });
-  }
   return { key: request.key, ...observed };
 }
 
 async function installSubmission(release: Release, app?: App): Promise<Submission> {
-  const saved = requests(release).find(row => row.baseline === null && row.url === release.repository && row.commitId === release.commit);
+  const saved = requests(release).find(row => row.baseline === null && row.url === release.repository && [release.commit, localCommit(release.commit)].includes(row.commitId));
   if (saved) {
     const observed = await savedSubmission(saved);
     if (observed.receipt?.state !== 'approved' || observed.receipt.member.moduleId === app?.id) return observed;
@@ -65,7 +79,7 @@ async function updateSubmission(release: Release, app: App, exactCommit?: string
 function submissionDetails({ request, receipt, call }: Submission, app?: App): Offer['submission'] {
   if (!request) return undefined;
   const active = !!receipt && receipt.member.moduleId === app?.id && receipt.member.hash === app?.activeHash;
-  return { commit: request.commitId, requestKey: request.key, admissionId: request.admissionId, receiptId: receipt?.receiptId,
+  return { commit: materialRequest(request) ? request.commitId.slice('material:'.length) : request.commitId, requestKey: request.key, admissionId: request.admissionId, receiptId: receipt?.receiptId,
     state: active ? 'active' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: request.callError ?? call?.error };
 }
 
@@ -103,7 +117,18 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
 
 const stageName = (key: string) => `git-${key.slice('store:'.length)}`;
 
-async function install(pinned: Release, release: Release, update?: { moduleId: string; activeHash: string }) {
+type UpdateTarget = { moduleId: string; activeHash: string };
+const installing = new Map<string, Promise<Offer>>();
+
+async function install(pinned: Release, release: Release, update?: UpdateTarget) {
+  const current = installing.get(release.name);
+  const pending = (current?.catch(() => undefined) ?? Promise.resolve()).then(() => submitRelease(pinned, release, update));
+  installing.set(release.name, pending);
+  try { return await pending; }
+  finally { if (installing.get(release.name) === pending) installing.delete(release.name); }
+}
+
+async function submitRelease(pinned: Release, release: Release, update?: UpdateTarget) {
   const apps = await listApps();
   const app = apps.find(row => row.name === release.name);
   const installation = await installSubmission(pinned, app);
@@ -139,17 +164,24 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
     if (!update && (!request || !existsSync(stage))) {
       // A saved request keeps its exact key and staging path even if a fetch must be repeated.
       if (!request) await rm(stage, { recursive: true, force: true });
-      await mkdir(stage);
-      try { await fetchInstall(stage, pinned, release.commit); }
-      catch (error) { throw new ModelError('unavailable', error instanceof Error ? error.message : String(error)); }
+      if (request && materialRequest(request)) throw new Error('The staged local release is missing. Check the original submission.');
+      const local = request ? undefined : await localRelease(release);
+      if (local) {
+        await cp(local, stage, { recursive: true, verbatimSymlinks: true });
+      } else {
+        await mkdir(stage);
+        try { await fetchInstall(stage, pinned, release.commit); }
+        catch (error) { throw new ModelError('unavailable', error instanceof Error ? error.message : String(error)); }
+      }
+      if (local) release = { ...release, commit: localCommit(release.commit) };
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
     request ??= await beginRequest(release, target, upstream.url, upstream.branch, key);
-    // Updates already have the complete commit in Chrona's canonical repository.
+    const bundled = materialRequest(request);
+    const item = { name: release.name, dir, intent: { changes: [bundled ? `Install ${release.name} from host-provided material`
+      : `${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } };
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
-      admissionId: request.admissionId,
-      item: { name: release.name, dir, commit: release.commit,
-        intent: { changes: [`${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } },
+      admissionId: request.admissionId, item: bundled ? item : { ...item, commit: release.commit },
     }, { key }));
     settled = true;
     const submitted = { key, request, receipt };
@@ -161,7 +193,11 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);
   } finally {
     // A timed-out submission may still be importing from Store's content.
-    if (!update && (!request || settled)) await rm(stage, { recursive: true, force: true });
+    if (!update && (!request || settled)) {
+      await rm(stage, { recursive: true, force: true }).catch(error => {
+        console.error(JSON.stringify({ component: "store", event: "staging_cleanup_failed", app: release.name, error: String(error) }));
+      });
+    }
   }
 }
 
@@ -234,13 +270,13 @@ on('tool', async event => {
   if (event.id === 'catalog') {
     const apps = await listApps();
     const privateAccess = catalog.some(release => release.private) && Boolean(await privateGitToken());
-    const known = [...catalog, ...custom.filter(release => !catalog.some(item => item.name === release.name))];
+    const known = event.args.official === true ? catalog : [...catalog, ...custom.filter(release => !catalog.some(item => item.name === release.name))];
     if (event.args.library === true) {
       const installed = apps.filter(app => app.activeHash);
       return { result: { items: await Promise.all(installed.map(app => catalogOffer(known.find(item => item.name === app.name) ?? customRelease(app), apps))) } };
     }
-    return { result: { items: await Promise.all(known.map(release => catalogOffer(
-      release.private && !privateAccess ? { ...release, ...privateAccessUnavailable } : release, apps,
+    return { result: { items: await Promise.all(known.map(async release => catalogOffer(
+      release.private && !privateAccess && !await localRelease(release) ? { ...release, ...privateAccessUnavailable } : release, apps,
     ))) } };
   }
   if (event.id === 'preview-github') return { result: await previewGitHub(String(event.args.url)) };
