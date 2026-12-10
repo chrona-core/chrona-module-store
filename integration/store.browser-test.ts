@@ -12,7 +12,7 @@ import storeMeta from '../meta.json';
 
 const workspace = resolve(import.meta.dir, '../..');
 
-test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
+test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [STORE-018] [STORE-019] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   test.setTimeout(150_000);
   const instance = await createInitialInstallationInstance('chrona-store-', 1);
@@ -462,11 +462,11 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     await goToStore();
     await expect(filesRow.getByText('Up to date', { exact: true })).toBeVisible();
     const filesPageUrl = `${instance.origin}/api/web/pages/files/main`;
-    let verifiedFilesHash: string | undefined;
+    let verifiedFiles: { hash: string; moduleId: string } | undefined;
     await expect.poll(async () => {
       const response = await page.request.get(filesPageUrl);
-      verifiedFilesHash = response.ok() ? (await response.json()).hash : undefined;
-      return verifiedFilesHash;
+      verifiedFiles = response.ok() ? await response.json() : undefined;
+      return verifiedFiles?.hash;
     }).toMatch(/^[a-f0-9]{64}$/);
     const oldStoreHash = (await (await page.request.get(`${instance.origin}/api/web/pages/store/main`)).json()).hash;
     // Recreate the durable state after saving an update request, before the SDK dispatch.
@@ -493,23 +493,67 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     await expect(storeReview.getByText('Refresh the Store catalog documentation.')).toBeVisible();
     await storeReview.getByRole('button', { name: 'Request update' }).click();
     await storeRow.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
+    const readStoreReceipt = () => {
+      const db = new Database(storeDbPath, { readonly: true });
+      try { return db.query<{ receiptJson: string }, [string]>('SELECT receiptJson FROM git_submissions WHERE key = ?').get(updateKey)!.receiptJson; }
+      finally { db.close(); }
+    };
+    const pendingJson = readStoreReceipt();
+    const pendingReceipt = JSON.parse(pendingJson);
+    expect(pendingReceipt).toMatchObject({ state: 'pending_approval', requestKey: updateKey, admissionId,
+      submitter: { hash: oldStoreHash }, member: { sourceCommit: storeCommit } });
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
-    await goToStore();
     try {
       await expect.poll(async () => {
         const response = await page.request.get(`${instance.origin}/api/web/pages/store/main`);
-        return response.ok() && (await response.json()).hash !== oldStoreHash;
+        return response.ok() && (await response.json()).hash === pendingReceipt.member.hash;
       }, { timeout: 25_000 }).toBe(true);
     } catch (error) {
       const { stderr } = await server.stop();
       throw new Error(stderr.split('\n').filter(line => line.includes('module-build') || line.includes('module-git-build')).join('\n'), { cause: error });
     }
-    await expect(storeRow.getByText('Up to date', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL(storeTabUrl);
-    const savedUpdate = new Database(storeDbPath, { readonly: true });
-    const { receiptJson } = savedUpdate.query<{ receiptJson: string }, [string]>('SELECT receiptJson FROM git_submissions WHERE key = ?').get(updateKey)!;
-    savedUpdate.close();
-    expect(JSON.parse(receiptJson)).toMatchObject({ requestKey: updateKey, admissionId, member: { sourceCommit: storeCommit } });
+    // A real admission with a different request key makes the kernel reject this lookup.
+    const statusDb = new Database(storeDbPath);
+    statusDb.query(`INSERT INTO git_submissions (key, submitterHash, name, url, branch, commitId, moduleId, baseline, admissionId)
+      VALUES ('receipt-lookup-failure', ?, 'files', ?, 'main', ?, ?, ?, ?)`)
+      .run(pendingReceipt.member.hash, catalog.applications.files.repository, commit, verifiedFiles!.moduleId, verifiedFiles!.hash, admissionId);
+    try {
+      for (const url of [appsUrl, storeTabUrl]) {
+        const { promise, resolve: releaseStatus } = Promise.withResolvers<void>();
+        const isStatusCall = (request: { postDataJSON(): { target?: string; args?: { baseOnly?: boolean } } }) => {
+          const { target, args } = request.postDataJSON();
+          return target === 'store.catalog' && !args?.baseOnly;
+        };
+        const callUrl = `${instance.origin}/api/web/call`;
+        await page.route(callUrl, async route => {
+          if (isStatusCall(route.request())) await promise;
+          await route.continue();
+        });
+        try {
+          await page.goto(url);
+          await expect(filesRow).toBeVisible();
+          const openFiles = filesRow.getByRole('button', { name: 'Open', exact: true });
+          if (url === appsUrl) await expect(openFiles).toBeEnabled();
+          await expect(storeRow.getByText('Updated', { exact: true })).toHaveCount(0);
+          const statusReply = page.waitForResponse(response => response.url() === callUrl && isStatusCall(response.request()));
+          releaseStatus();
+          const statusResponse = await statusReply;
+          expect(statusResponse.ok(), await statusResponse.text()).toBe(true);
+          await expect(storeRow.getByText('Updated', { exact: true })).toBeVisible({ timeout: 15_000 });
+          await expect(filesRow.getByText('Status needs verification', { exact: true })).toBeVisible();
+          if (url === appsUrl) await expect(openFiles).toBeEnabled();
+          await expect(storeRow.getByRole('link', { name: 'Review approval' })).toHaveCount(0);
+        } finally {
+          releaseStatus();
+          await page.unrouteAll({ behavior: 'wait' });
+        }
+      }
+      expect(readStoreReceipt()).toBe(pendingJson);
+    } finally {
+      statusDb.query("DELETE FROM git_submissions WHERE key = 'receipt-lookup-failure'").run();
+      statusDb.close();
+    }
+    await goToStore();
     // Local Git work must survive checking and attempting an official update.
     await filesRow.getByRole('button', { name: 'Details', exact: true }).click();
     const workspaceReply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.workspace');
@@ -550,10 +594,10 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     kernelAfterUpdate.close();
     const response = await page.request.post(`${instance.origin}/api/web/call`, { data: {
       target: 'store.update', page: { module: 'store', id: 'main', revision: currentPage.revision },
-      args: { name: 'files', moduleId: filesId, activeHash: verifiedFilesHash, commit: git('rev-parse', 'HEAD') },
+      args: { name: 'files', moduleId: filesId, activeHash: verifiedFiles!.hash, commit: git('rev-parse', 'HEAD') },
     } });
     expect(response.ok(), await response.text()).toBe(false);
-    expect((await (await page.request.get(filesPageUrl)).json()).hash).toBe(verifiedFilesHash);
+    expect((await (await page.request.get(filesPageUrl)).json()).hash).toBe(verifiedFiles!.hash);
     expect(await Bun.file(manifestPath).json()).toEqual(localManifest);
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
 

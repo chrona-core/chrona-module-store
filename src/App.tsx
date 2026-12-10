@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowUpCircle, Download, ExternalLink, Package, RefreshCw, Store,
 } from 'lucide-react';
@@ -106,14 +106,23 @@ export default defineChronaPage(function AppStore() {
   const [repoVisibility, setRepoVisibility] = useState('private');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [checkFailures, setCheckFailures] = useState<string[]>([]);
-  const catalog = useModuleQuery<{ items: Offer[] }>('catalog', library ? { library: true } : undefined, {
+  const catalog = useModuleQuery<{ items: Offer[] }>('catalog', { library, baseOnly: true }, {
     refetchOnWindowFocus: 'always', refetchOnMount: 'always',
   });
-  const install = useModuleMutation('install', { onSettled: () => catalog.refetch() });
+  const statuses = useModuleQuery<{ items: Offer[] }>('catalog', { library }, {
+    enabled: Boolean(catalog.data), refetchOnWindowFocus: 'always', refetchOnMount: 'always',
+  });
+  const { refetch: refetchCatalog } = catalog;
+  const { refetch: refetchStatuses } = statuses;
+  const refreshCatalog = useCallback(async () => {
+    await refetchCatalog();
+    await refetchStatuses();
+  }, [refetchCatalog, refetchStatuses]);
+  const install = useModuleMutation('install', { onSettled: refreshCatalog });
   const gitPreview = useModuleMutation<Release>('preview-github');
-  const gitInstall = useModuleMutation<{ item: Offer }>('install-github', { onSettled: () => catalog.refetch() });
+  const gitInstall = useModuleMutation<{ item: Offer }>('install-github', { onSettled: refreshCatalog });
   const publishPreview = useModuleMutation<Publication>('preview-publish');
-  const publish = useModuleMutation<{ url: string }>('publish', { onSettled: () => catalog.refetch() });
+  const publish = useModuleMutation<{ url: string }>('publish', { onSettled: refreshCatalog });
   const identity = (item: Offer) => ({ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash });
   const startPublish = (item: Offer) => {
     setPublishing(item);
@@ -133,7 +142,7 @@ export default defineChronaPage(function AppStore() {
     'github-public': t('GitHub · Public', 'GitHub · 公开'), 'github-auth': t('GitHub · Access required', 'GitHub · 需授权'),
     remote: t('Custom remote', '自定义远程'), local: t('Local only', '仅本地') };
   const uninstall = useModuleMutation<{ approvalId: string }>('uninstall');
-  const update = useModuleMutation<{ item: Offer }>('update', { onSettled: () => catalog.refetch() });
+  const update = useModuleMutation<{ item: Offer }>('update', { onSettled: refreshCatalog });
   const notes = useModuleQuery<UpdateNotes>('update-notes', review?.target, { enabled: Boolean(review), retry: false });
   const comparison = useModuleMutation<{ files: Comparison[] }>('compare');
   const exported = useModuleMutation<{ path: string }>('export');
@@ -153,7 +162,7 @@ export default defineChronaPage(function AppStore() {
         }));
       }
       setCheckFailures(failures);
-      await catalog.refetch();
+      await refreshCatalog();
     } finally { setCheckingUpdates(false); }
   };
 
@@ -173,15 +182,23 @@ export default defineChronaPage(function AppStore() {
     uninstall.mutate({ moduleId });
   };
 
-  const shouldPoll = catalog.data?.items.some(item => item.status === 'checking') ?? false;
-  const refetch = catalog.refetch;
+  const shouldPoll = statuses.data?.items.some(item => item.status === 'checking') ?? false;
   useEffect(() => {
     if (!shouldPoll) return;
-    const timer = window.setInterval(() => void refetch(), 2_000);
+    const timer = window.setInterval(() => void refreshCatalog(), 2_000);
     return () => window.clearInterval(timer);
-  }, [shouldPoll, refetch]);
+  }, [shouldPoll, refreshCatalog]);
 
-  const allItems = catalog.data?.items ?? [];
+  const allItems = useMemo(() => {
+    const byName = new Map(statuses.data?.items.map(item => [item.name, item]));
+    return (catalog.data?.items ?? []).map(item => {
+      const details = byName.get(item.name);
+      if (details && details.activeHash === item.activeHash && details.removableModuleId === item.removableModuleId &&
+        details.runtimeStatus === item.runtimeStatus && details.commit === item.commit) return details;
+      if (!statuses.isError) return item;
+      return item.activeHash ? { ...item, update: 'unconfirmed' } as const : { ...item, status: 'unconfirmed' } as const;
+    });
+  }, [catalog.data, statuses.data, statuses.isError]);
   const gitResult = gitInstall.data && (allItems.find(item => item.name === gitInstall.data!.item.name) ?? gitInstall.data.item);
 
   const categories = useMemo(() => {
@@ -219,7 +236,7 @@ export default defineChronaPage(function AppStore() {
     installed: t('Installed', '已安装'),
     inactive: t('Installed · inactive', '已安装 · 未启用'),
     rejected: t('Installation declined or failed', '安装被拒绝或检查失败'),
-    unconfirmed: t('Submission outcome unconfirmed', '提交结果待确认'),
+    unconfirmed: t('Status needs verification', '状态待核对'),
   };
 
   const updateLabels = {
@@ -232,6 +249,8 @@ export default defineChronaPage(function AppStore() {
     unknown: t('No matching official release', '未匹配官方版本'),
     unavailable: t('Update unavailable', '暂不可更新'),
     check_failed: t('Check failed', '检查更新失败'),
+    updated: t('Updated', '已更新'),
+    unconfirmed: status.unconfirmed,
   };
 
   const statusOptions = [
@@ -352,7 +371,7 @@ export default defineChronaPage(function AppStore() {
       const badge = busy ? <Badge variant="info">{t('Submitting…', '正在提交…')}</Badge>
         : approvalId ? <Badge variant="warning">{status.pending_approval}</Badge>
           : item.update && item.update !== 'unchecked' && item.status === 'installed'
-            ? <Badge variant={item.update === 'current' ? 'success' : 'warning'}>{updateLabels[item.update]}</Badge>
+            ? <Badge variant={item.update === 'current' || item.update === 'updated' ? 'success' : 'warning'}>{updateLabels[item.update]}</Badge>
             : item.status !== 'available'
               ? <Badge variant={item.status === 'installed' ? 'success' : item.status === 'rejected' ? 'danger' : 'neutral'}>{status[item.status]}</Badge>
               : item.missing.length ? <Badge variant="warning">{t('Requires other apps', '缺少依赖')}</Badge> : undefined;
@@ -367,7 +386,7 @@ export default defineChronaPage(function AppStore() {
             <ArrowUpCircle size={13} aria-hidden="true" />
             {t('Update', '更新')}
           </Button>
-          : item.status === 'available'
+          : item.status === 'available' && statuses.data?.items.includes(item)
             ? <Button size="xs" variant="secondary" className="store-install-btn" loading={busy}
               disabled={install.isPending || item.missing.length > 0 || catalog.isError}
               aria-label={t(`Install ${title}`, `安装 ${title}`)}
@@ -537,7 +556,7 @@ export default defineChronaPage(function AppStore() {
 
           {item.submission && <SectionPanel title={t('Submission receipt', '提交回执')}>
             {item.submission.error && <StatusBanner tone="warning" title={item.submission.error} />}
-            {item.submission.state === 'unknown' && <StatusBanner tone="warning" title={status.unconfirmed} />}
+            {['unknown', 'unconfirmed'].includes(item.submission.state) && <StatusBanner tone="warning" title={status.unconfirmed} />}
             <CodeBlock code={`${t('Commit', '提交')} ${item.submission.commit}\n${t('Admission', '准入')} ${item.submission.admissionId}\n${t('Request key', '请求键')} ${item.submission.requestKey}${item.submission.receiptId ? `\n${t('Receipt', '回执')} ${item.submission.receiptId}` : ''}`} />
           </SectionPanel>}
 

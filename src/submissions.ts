@@ -78,9 +78,10 @@ export async function observe(request: Request) {
   if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError) {
     return { request, receipt: saved };
   }
+  // Routed lookups require the exact Store version that submitted the candidate.
+  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved, stale: true };
   const receipt = await existingReceipt(request.key, request.admissionId, saved?.receiptId);
   if (receipt) return { request, receipt: rememberReceipt(request, receipt) };
-  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved };
   const call = await callStatus(request.key);
   if (call?.status === 'failed') {
     const error = call.error ?? 'The Chrona submission failed before a candidate receipt was created.';

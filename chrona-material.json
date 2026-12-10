@@ -22,7 +22,7 @@
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "cdf312e4e3c76e8297c8ddf1e8c1560207165df06ae988575c394cb27d1dbb71"
+      "sha256": "39b78ee28968974a3413aa97ddbaa4f068bf54c6f2321c281b556ea42692c6c5"
     },
     {
       "path": "dist/page.css",

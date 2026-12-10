@@ -24,7 +24,7 @@ Build with `bun run build` from an Author workspace with the shared Web SDK, or 
 
 Official modules own the display fields in their root `meta.json`. From a sibling checkout of Store and the catalog modules, run `bun scripts/sync-meta.ts --write` to update the bundled catalog, or `bun scripts/sync-meta.ts` to check it. The script also verifies that each official icon has the same Lucide mapping in Store and Web. Release pins and installation conditions stay in `catalog.json`.
 
-With Web and Store built and the sibling dependencies installed, run the existing browser fixture from this directory.
+Before releasing Store, build Web and Store and run the browser test from this directory with the sibling dependencies installed. The self-update case submits from the previous active Store, retains its awaiting-approval receipt, approves the candidate, and verifies that both My apps and App Store show the updated Store after activation.
 
 ```sh
 CHRONA_TEST_CHROME=/path/to/chrome bun --bun ../chrona-module-web/node_modules/playwright/cli.js test
