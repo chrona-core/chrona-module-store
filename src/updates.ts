@@ -4,6 +4,7 @@ import { chrona, ModelError } from 'chrona';
 import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, readCommitNotes, workspaceState } from './repository';
 import { admit, db, observe, requests, type Receipt, type Target } from './submissions';
 import { commitId, type Offer, type Release, type Workspace } from './catalog';
+import { privateGitToken } from './access';
 
 export type App = { name: string; id: string; activeHash: string | null; status: string };
 export type ActiveApp = App & { activeHash: string };
@@ -40,12 +41,12 @@ async function readWorkspace(release: Release, app: ActiveApp) {
   const checked = seededLegacy.get(app.id, release.repository, app.activeHash);
   const knownCommit = !checked && seedCommit && commitId.test(seedCommit) ? seedCommit : undefined;
   const submitted = requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash);
-  if (!checked?.verified && !submitted) {
+  if (!checked?.verified && !submitted && (!release.private || await privateGitToken())) {
     const root = await mkdtemp(join(chrona.paths.content, 'store-seed-'));
     const gitDir = join(root, 'source');
     try {
       await mkdir(gitDir);
-      if (knownCommit) await fetchInstall(gitDir, release.repository, knownCommit);
+      if (knownCommit) await fetchInstall(gitDir, release, knownCommit);
       const match = knownCommit ?? await discoverInstalledCommit(release, app, admissionId, root, gitDir);
       if (match) {
         const source = await chrona.call('modules.source', { ...selector, seed: { dir: `${basename(root)}/source`, commit: match } });
@@ -119,7 +120,7 @@ export async function checkUpdate(release: Release, app: ActiveApp): Promise<Che
   let workspace: Workspace | undefined;
   try {
     workspace = await openWorkspace(release, app);
-    const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream);
+    const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
     result = await inspect(release, app, workspace, latestCommit);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

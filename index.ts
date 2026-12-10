@@ -5,6 +5,7 @@ import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
 import { commitId, readCatalog, type Offer, type Release } from './src/catalog';
 import { fetchInstall } from './src/repository';
+import { privateAccessUnavailable, privateGitToken } from './src/access';
 import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
 import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requests, type Receipt, type Request } from './src/submissions';
 
@@ -138,7 +139,7 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
       // A saved request keeps its exact key and staging path even if a fetch must be repeated.
       if (!request) await rm(stage, { recursive: true, force: true });
       await mkdir(stage);
-      try { await fetchInstall(stage, upstream.url, release.commit); }
+      try { await fetchInstall(stage, pinned, release.commit); }
       catch (error) { throw new ModelError('unavailable', error instanceof Error ? error.message : String(error)); }
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
@@ -202,7 +203,10 @@ on('tool', async event => {
   });
   if (event.id === 'catalog') {
     const apps = await listApps();
-    return { result: { items: await Promise.all(catalog.map(release => catalogOffer(release, apps))) } };
+    const privateAccess = catalog.some(release => release.private) && Boolean(await privateGitToken());
+    return { result: { items: await Promise.all(catalog.map(release => catalogOffer(
+      release.private && !privateAccess ? { ...release, ...privateAccessUnavailable } : release, apps,
+    ))) } };
   }
   if (event.id === 'uninstall') {
     const { moduleId } = event.args;

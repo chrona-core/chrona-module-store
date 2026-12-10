@@ -13,7 +13,15 @@
     "modules.receipt",
     "modules.remove",
     "modules.admit",
-    "modules.source"
+    "modules.source",
+    "secrets.get"
+  ],
+  "secrets": [
+    {
+      "name": "store_github_read",
+      "label": "GitHub private repository access",
+      "fields": [{ "name": "pat", "label": "Read-only GitHub token" }]
+    }
   ],
   "data": {
     "schema": 1

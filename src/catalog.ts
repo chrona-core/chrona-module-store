@@ -9,6 +9,7 @@ export type Release = {
   icon?: string;
   commit: string;
   repository: string;
+  private?: true;
   unavailable?: string;
   unavailableEn?: string;
   requires: string[];
@@ -59,6 +60,7 @@ export function readCatalog(value: unknown): Release[] {
       !optionalText(entry.titleZh) || !optionalText(entry.categoryZh) || !optionalText(entry.descriptionEn) ||
       !optionalText(entry.requirements) || !optionalText(entry.requirementsEn) ||
       !optionalText(entry.unavailable) || !optionalText(entry.unavailableEn) ||
+      (entry.private !== undefined && entry.private !== true) ||
       (entry.icon !== undefined && (typeof entry.icon !== 'string' || !slug.test(entry.icon))) ||
       typeof entry.repository !== 'string' || !/^https:\/\/github\.com\/chrona-core\/chrona-module-[a-z0-9-]+$/.test(entry.repository) ||
       typeof entry.commit !== 'string' || !commitId.test(entry.commit) ||
@@ -69,6 +71,7 @@ export function readCatalog(value: unknown): Release[] {
       requirements, requirementsEn, unavailable, unavailableEn } = entry;
     return { name, title, titleZh, description, descriptionEn, category, categoryZh,
       ...(typeof icon === 'string' ? { icon } : {}), commit, repository, requires,
+      ...(entry.private === true ? { private: true } as const : {}),
       requirements, requirementsEn, unavailable, unavailableEn };
   });
 }

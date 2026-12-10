@@ -2,21 +2,26 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import type { Comparison, Upstream } from './catalog';
+import type { Comparison, Release, Upstream } from './catalog';
+import { releaseToken } from './access';
 
 const disabled = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|TMPDIR|TEMP|TMP|LANG)$/i.test(key)));
 const storeHead = 'refs/chrona/store/upstream';
 
-function git(directory: string, args: string[], options: { allow?: number; maxBuffer?: number; objects?: string } = {}) {
+function git(directory: string, args: string[], options: { allow?: number; maxBuffer?: number; objects?: string; auth?: { url: string; token: string } } = {}) {
+  const auth = options.auth;
+  const authorization = auth && `Authorization: Basic ${Buffer.from(`x-access-token:${auth.token}`).toString('base64')}`;
   return new Promise<{ code: number; output: string }>((resolve, reject) => {
     execFile('git', ['--no-replace-objects', '--no-optional-locks', '-c', `core.hooksPath=${disabled}`,
       '-c', 'core.fsmonitor=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'credential.helper=',
-      '-c', 'http.followRedirects=false', '-c', 'protocol.ext.allow=never', ...args], {
+      '-c', 'http.followRedirects=false', '-c', 'protocol.ext.allow=never',
+      ...(auth ? [`--config-env=http.${auth.url}.extraHeader=CHRONA_STORE_AUTHORIZATION`] : []), ...args], {
       cwd: directory, env: { ...env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: disabled, GIT_TERMINAL_PROMPT: '0',
         GIT_CEILING_DIRECTORIES: dirname(directory), GIT_LITERAL_PATHSPECS: '1',
-        ...(options.objects ? { GIT_OBJECT_DIRECTORY: options.objects } : {}) },
+        ...(options.objects ? { GIT_OBJECT_DIRECTORY: options.objects } : {}),
+        ...(authorization ? { CHRONA_STORE_AUTHORIZATION: authorization } : {}) },
       timeout: 30_000, maxBuffer: options.maxBuffer ?? 2 * 1024 * 1024,
     }, (error, stdout) => {
       if (!error) return resolve({ code: 0, output: stdout });
@@ -32,17 +37,21 @@ function initBare(directory: string, commit: string) {
   return git(directory, ['init', '--bare', '--template=', `--object-format=${commit.length === 64 ? 'sha256' : 'sha1'}`]);
 }
 
-export async function fetchInstall(directory: string, url: string, commit: string) {
+export async function fetchInstall(directory: string, release: Release, commit: string) {
+  const url = release.repository;
+  const token = await releaseToken(release);
   await initBare(directory, commit);
-  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', url, commit]);
+  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', url, commit], { auth: token ? { url, token } : undefined });
   const { output } = await git(directory, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}']);
   if (output.trim() !== commit) throw new Error('Fetched commit differs from the official catalog');
 }
 
-export async function findOfficialMaterial(directory: string, release: { repository: string; commit: string }, exported: string) {
+export async function findOfficialMaterial(directory: string, release: Release, exported: string) {
   const algorithm = release.commit.length === 64 ? 'sha256' : 'sha1';
+  const url = release.repository;
+  const token = await releaseToken(release);
   await initBare(directory, release.commit);
-  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', release.repository, 'refs/heads/main']);
+  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', url, 'refs/heads/main'], { auth: token ? { url, token } : undefined });
   const descriptor = await Bun.file(join(exported, 'chrona-material.json')).json() as { source: string[]; artifacts: { path: string }[] };
   const paths = ['chrona-material.json', ...descriptor.source, ...descriptor.artifacts.map(artifact => artifact.path)];
   const installed = new Map(await Promise.all(paths.map(async path => {
@@ -62,7 +71,8 @@ export async function findOfficialMaterial(directory: string, release: { reposit
   }
 }
 
-export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream) {
+export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream, release: Release) {
+  const token = await releaseToken(release, url);
   const directory = await mkdtemp(join(content, 'store-refs-'));
   try {
     // Network Git uses a clean config while negotiating against the app's existing objects.
@@ -73,7 +83,8 @@ export async function fetchUpstream(content: string, repository: string, sourceC
     await git(directory, ['check-ref-format', `refs/heads/${branch}`]);
     await git(directory, ['update-ref', 'refs/heads/installed', sourceCommit], options);
     if (previous.trim()) await git(directory, ['update-ref', storeHead, previous.trim()], options);
-    await git(directory, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', url, `+refs/heads/${branch}:${storeHead}`], options);
+    await git(directory, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', url, `+refs/heads/${branch}:${storeHead}`],
+      { ...options, auth: token ? { url, token } : undefined });
     const commit = (await git(directory, ['rev-parse', '--verify', `${storeHead}^{commit}`], options)).output.trim();
     await git(repository, ['update-ref', storeHead, commit]);
     return commit;

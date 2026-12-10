@@ -10,6 +10,7 @@
     "module.json",
     "package.json",
     "src/App.tsx",
+    "src/access.ts",
     "src/catalog.ts",
     "src/icons.ts",
     "src/repository.ts",

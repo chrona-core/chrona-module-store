@@ -1,6 +1,21 @@
 {
   "schema": 1,
   "applications": {
+    "antigravity": {
+      "repository": "https://github.com/chrona-core/chrona-module-antigravity",
+      "private": true,
+      "title": "Antigravity",
+      "titleZh": "Antigravity",
+      "description": "通过本机 Antigravity CLI 运行对话。",
+      "descriptionEn": "Run conversations through a local Antigravity CLI.",
+      "category": "Providers",
+      "categoryZh": "执行提供方",
+      "icon": "terminal",
+      "requires": [],
+      "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Antigravity CLI。",
+      "requirementsEn": "At runtime, the Chrona service user needs a signed-in Antigravity CLI.",
+      "commit": "542b0d613bb3a9c87cb2912a264883c114c17a67"
+    },
     "author": {
       "repository": "https://github.com/chrona-core/chrona-module-author",
       "title": "Author",
@@ -37,9 +52,9 @@
       "categoryZh": "执行提供方",
       "icon": "terminal",
       "requires": [],
-      "unavailable": "公开仓库提供源码，安装需要已构建的模块发行材料。",
-      "unavailableEn": "The public repository provides source. A built module release is required.",
-      "commit": "9a41f47f1ad9b617ad8a3a8dee4f2f6a52f74f71"
+      "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
+      "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
+      "commit": "5dd9a92578ab4125d6b5575494e05ae9c40433c9"
     },
     "device-access": {
       "repository": "https://github.com/chrona-core/chrona-module-device-access",

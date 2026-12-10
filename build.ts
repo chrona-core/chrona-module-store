@@ -16,7 +16,7 @@ await Promise.all([
 await Bun.write(`${root}/chrona-material.json`, JSON.stringify({
   schema: 1,
   source: ['README.md', 'build.ts', 'bun.lock', 'catalog.json', 'index.ts', 'meta.json', 'module.json', 'package.json',
-    'src/App.tsx', 'src/catalog.ts', 'src/icons.ts', 'src/repository.ts', 'src/store.css', 'src/submissions.ts', 'src/updates.ts'],
+    'src/App.tsx', 'src/access.ts', 'src/catalog.ts', 'src/icons.ts', 'src/repository.ts', 'src/store.css', 'src/submissions.ts', 'src/updates.ts'],
   artifacts: [
     { path: jsPath, sha256: createHash('sha256').update(javascript).digest('hex') },
     { path: cssPath, sha256: createHash('sha256').update(css).digest('hex') },

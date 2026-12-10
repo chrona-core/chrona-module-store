@@ -5,12 +5,14 @@ import { join, resolve } from 'node:path';
 import { expect, test, viewports } from '../../chrona-module-web/browser-test.fixture';
 import { createInitialInstallationInstance } from '../../chrona-module-web/integration/initial-installation.fixture';
 import { moduleInstallResultSchema } from '../../Chrona/packages/contracts/src/steward/module-lifecycle';
+import { buildModule as buildAntigravity } from '../../chrona-module-antigravity/build';
+import { buildModule as buildCodex } from '../../chrona-module-codex/build';
 
 import storeMeta from '../meta.json';
 
 const workspace = resolve(import.meta.dir, '../..');
 
-test('[JOURNEY-018] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
+test('[JOURNEY-018] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   test.setTimeout(150_000);
   const instance = await createInitialInstallationInstance('chrona-store-', 1);
@@ -37,6 +39,19 @@ test('[JOURNEY-018] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE
     const internal = join(instance.root, 'external/store');
     const catalog = await Bun.file(join(internal, 'catalog.json')).json();
     Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
+    const providers = await Promise.all(Object.entries({ codex: buildCodex, antigravity: buildAntigravity }).map(async ([name, build]) => {
+      const directory = join(instance.root, `${name}-git-source`);
+      const material = await build(directory);
+      expect(material.build.commands).toEqual([]);
+      gitAt(directory, 'init', '--template=', '--initial-branch=main');
+      gitAt(directory, 'add', '.');
+      gitAt(directory, 'commit', '-m', `Prebuilt ${name} fixture`);
+      const repository = `https://github.com/chrona-core/chrona-module-${name}`;
+      const { schema, ...display } = await Bun.file(join(directory, 'meta.json')).json();
+      catalog.applications[name] = { ...display, repository, requires: [], commit: gitAt(directory, 'rev-parse', 'HEAD'),
+        ...(name === 'antigravity' ? { private: true } : {}) };
+      return { name, repository, directory };
+    }));
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
     catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
       unavailable: 'Fixture release is unavailable.', unavailableEn: 'Fixture release is unavailable.' };
@@ -54,8 +69,21 @@ test('[JOURNEY-018] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE
       gitAt(directory, 'commit', '-m', 'Official initial fixture');
     }
     const gitPath = Bun.which('git')!;
+    const privateRepository = providers.find(provider => provider.name === 'antigravity')!.repository;
+    const fixtureToken = 'synthetic-store-github-read';
+    const fixtureAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${fixtureToken}`).toString('base64')}`;
+    const providerRemotes = providers.map(({ directory, repository }) => `-c "url.file://${directory}.insteadOf=${repository}"`).join(' ');
     await Bun.write(join(instance.root, 'bin/git'), `#!/bin/sh
-exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-core/chrona-module-files" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web" "$@"
+case " $* " in
+  *" fetch "*" ${privateRepository} "*)
+    [ "$CHRONA_STORE_AUTHORIZATION" = '${fixtureAuthorization}' ] || exit 71
+    case " $* " in
+      *" --config-env=http.${privateRepository}.extraHeader=CHRONA_STORE_AUTHORIZATION "*) ;;
+      *) exit 72 ;;
+    esac ;;
+  *) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || exit 73 ;;
+esac
+exec "${gitPath}" ${providerRemotes} -c "url.file://${source}.insteadOf=https://github.com/chrona-core/chrona-module-files" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web" "$@"
 `);
     await Bun.spawn(['chmod', '+x', join(instance.root, 'bin/git')]).exited;
     const empty = instance.start();
@@ -121,6 +149,27 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await page.reload();
     await expect(storeTab).toHaveAttribute('aria-selected', 'true');
     await expect(card('Direct').getByRole('button', { name: 'Install Direct' })).toBeVisible();
+    await expect(card('Antigravity').getByText('Unavailable for installation')).toBeVisible();
+    await card('Antigravity').getByRole('button', { name: 'Details' }).click();
+    const antigravityDetails = page.getByRole('dialog', { name: 'Antigravity' });
+    await expect(antigravityDetails.getByText(/Configure a read-only credential/)).toBeVisible();
+    await antigravityDetails.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.shell-page-settings').click();
+    const credential = page.getByRole('dialog').locator('li').filter({ hasText: 'store_github_read' });
+    await credential.locator('input[name="field-0"]').fill('pat');
+    await credential.locator('input[name="value-0"]').fill(fixtureToken);
+    const provision = page.waitForResponse(response => response.url().endsWith('/api/web/secrets/store_github_read') && response.request().method() === 'POST');
+    await credential.getByRole('button', { name: 'Save', exact: true }).click();
+    expect((await provision).ok()).toBe(true);
+    await page.reload();
+    for (const title of ['Codex', 'Antigravity']) {
+      const row = card(title);
+      await row.getByRole('button', { name: `Install ${title}` }).click();
+      await row.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await goToStore();
+      await expect(row.getByText('Installed', { exact: true })).toBeVisible({ timeout: 15_000 });
+    }
     await expect(card(catalog.applications.files.title).locator('svg.lucide-folder-open')).toBeVisible();
     const unavailable = card('Unavailable fixture');
     await expect(unavailable.getByText('Unavailable for installation')).toBeVisible();
@@ -250,6 +299,7 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     gitAt(storeSource, 'commit', '-m', 'Official Store update', '-m', 'Refresh the Store catalog documentation.');
     await check.click();
     await expect(filesRow.getByText('Up to date', { exact: true })).toBeVisible({ timeout: 45_000 });
+    await expect(card('Antigravity').getByText('Up to date', { exact: true })).toBeVisible({ timeout: 45_000 });
     await expect(storeRow.getByRole('button', { name: 'Update App Store', exact: true })).toBeVisible();
     await expect(webRow.getByText('No matching official release', { exact: true })).toBeVisible();
     await expect(webRow.getByRole('button', { name: 'Update Web' })).toHaveCount(0);
