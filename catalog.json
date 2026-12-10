@@ -54,7 +54,7 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
-      "commit": "5dd9a92578ab4125d6b5575494e05ae9c40433c9"
+      "commit": "64b2ed58fdf1fcef4670cc5d0fe2eb2f4bba1d1a"
     },
     "device-access": {
       "repository": "https://github.com/chrona-core/chrona-module-device-access",
@@ -162,7 +162,7 @@
       "requires": [],
       "requirements": "需要在 Chrona 主机安装 Pi 并完成模型认证。",
       "requirementsEn": "Requires Pi on the Chrona host and model authentication.",
-      "commit": "7c843edb12073c751ab4ae897d1d3bd56e7ebc76"
+      "commit": "ca1c582b65b10e2c48b22c46eae5272b6ef3c780"
     },
     "qq": {
       "repository": "https://github.com/chrona-core/chrona-module-qq",
