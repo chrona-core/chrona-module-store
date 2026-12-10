@@ -18,17 +18,15 @@ CREATE TABLE IF NOT EXISTS git_checks (module_id TEXT PRIMARY KEY, hash TEXT NOT
 const knownLegacy = db.query<{ commit: string }, [string, string, string]>('SELECT commit_id AS "commit" FROM baselines WHERE module_id=? AND repository=? AND hash=?');
 const matchingMaterials = db.query<{ commit: string }, [string, string]>('SELECT commit_id AS "commit" FROM official_material WHERE repository=? AND hash=? LIMIT 2');
 const legacyOrigin = db.query('SELECT 1 FROM legacy_git_sources WHERE module_id=? AND url=? AND verified=1 LIMIT 1');
-const seededLegacy = db.query('SELECT 1 FROM legacy_git_sources WHERE module_id=? AND url=? AND hash=?');
-const saveLegacy = db.query('INSERT OR IGNORE INTO legacy_git_sources VALUES (?, ?, ?, ?)');
+const seededLegacy = db.query<{ verified: number }, [string, string, string]>('SELECT verified FROM legacy_git_sources WHERE module_id=? AND url=? AND hash=?');
+const saveLegacy = db.query('INSERT OR REPLACE INTO legacy_git_sources VALUES (?, ?, ?, ?)');
 const savedCheck = db.query<{ hash: string; result: string }, [string]>('SELECT hash, result FROM git_checks WHERE module_id=?');
 
 function exactTarget(app: ActiveApp): Target {
   return { name: app.name, moduleId: app.id, expectedActiveHash: app.activeHash };
 }
 
-async function bootstrapStoreCommit(release: Release, app: ActiveApp, admissionId: string, root: string, gitDir: string) {
-  if (legacyOrigin.get(app.id, release.repository)) return;
-  if (requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash)) return;
+async function discoverInstalledCommit(release: Release, app: ActiveApp, admissionId: string, root: string, gitDir: string) {
   const path = `${basename(root)}/installed`;
   await chrona.call('modules.source', { moduleId: app.id, hash: app.activeHash, admissionId, to: path });
   return findOfficialMaterial(gitDir, release, join(chrona.paths.content, path));
@@ -41,14 +39,14 @@ async function readWorkspace(release: Release, app: ActiveApp) {
   const seedCommit = knownLegacy.get(app.id, release.repository, app.activeHash)?.commit ?? (matches.length === 1 ? matches[0]?.commit : undefined);
   const checked = seededLegacy.get(app.id, release.repository, app.activeHash);
   const knownCommit = !checked && seedCommit && commitId.test(seedCommit) ? seedCommit : undefined;
-  const discoverStore = !checked && !knownCommit && release.name === 'store';
-  if (knownCommit || discoverStore) {
+  const submitted = requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash);
+  if (!checked?.verified && !submitted) {
     const root = await mkdtemp(join(chrona.paths.content, 'store-seed-'));
     const gitDir = join(root, 'source');
     try {
       await mkdir(gitDir);
       if (knownCommit) await fetchInstall(gitDir, release.repository, knownCommit);
-      const match = knownCommit ?? await bootstrapStoreCommit(release, app, admissionId, root, gitDir);
+      const match = knownCommit ?? await discoverInstalledCommit(release, app, admissionId, root, gitDir);
       if (match) {
         const source = await chrona.call('modules.source', { ...selector, seed: { dir: `${basename(root)}/source`, commit: match } });
         if ('sourceCommit' in source && source.moduleId === app.id && source.hash === app.activeHash && source.sourceCommit === match) {

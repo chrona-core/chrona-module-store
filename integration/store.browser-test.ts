@@ -211,6 +211,15 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await expect(storeRow.getByRole('button', { name: 'Update App Store', exact: true })).toBeVisible();
     await expect(webRow.getByText('No matching official release', { exact: true })).toBeVisible();
     await expect(webRow.getByRole('button', { name: 'Update Web' })).toHaveCount(0);
+    // Publishing the matching material lets a preinstalled app acquire provenance after a failed check.
+    await cp(join(instance.root, 'external/web/module.json'), webManifest);
+    gitAt(webSource, 'add', 'module.json');
+    gitAt(webSource, 'commit', '-m', 'Publish the exact installed Web material');
+    const webCommit = gitAt(webSource, 'rev-parse', 'HEAD');
+    const webCheck = page.waitForResponse(response => response.url().endsWith('/api/web/call') &&
+      response.request().postDataJSON().target === 'store.check-update' && response.request().postDataJSON().args.name === 'web');
+    await check.click();
+    expect(await (await webCheck).json()).toMatchObject({ latestCommit: webCommit, workspace: { origin: 'store', sourceCommit: webCommit } });
     // New commits are resolved independently of the catalog pins, including Store's own pin.
     const updatedManifest = join(source, 'module.json');
     await Bun.write(updatedManifest, JSON.stringify({ ...await Bun.file(updatedManifest).json(), admin: true }));

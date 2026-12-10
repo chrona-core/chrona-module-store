@@ -43,8 +43,8 @@ export async function findOfficialMaterial(directory: string, release: { reposit
   const algorithm = release.commit.length === 64 ? 'sha256' : 'sha1';
   await initBare(directory, release.commit);
   await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', release.repository, 'refs/heads/main']);
-  const descriptor = await Bun.file(join(exported, 'chrona-material.json')).json() as { source: string[] };
-  const paths = descriptor.source;
+  const descriptor = await Bun.file(join(exported, 'chrona-material.json')).json() as { source: string[]; artifacts: { path: string }[] };
+  const paths = ['chrona-material.json', ...descriptor.source, ...descriptor.artifacts.map(artifact => artifact.path)];
   const installed = new Map(await Promise.all(paths.map(async path => {
     const entry = join(exported, path);
     const [bytes, metadata] = await Promise.all([readFile(entry), lstat(entry)]);
