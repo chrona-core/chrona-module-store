@@ -42,7 +42,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     await Bun.write(join(local, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
     await Bun.write(join(local, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
       build: { commands: [], toolchain: 'Bun', target: 'bun' } }));
-    await instance.prepareReleases({ store: resolve(workspace, 'chrona-module-store'), 'local-app': local });
+    await instance.prepareReleases({ store: resolve(workspace, 'chrona-module-store'), author: resolve(workspace, 'chrona-module-author'), 'local-app': local });
     const internal = join(instance.root, 'external/store');
     const catalog = await Bun.file(join(internal, 'catalog.json')).json();
     Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
@@ -141,6 +141,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     };
     const web = await install('web');
     const store = await install('store');
+    await install('author');
     await install('local-app');
     const oldCatalog = join(instance.dataDir, 'platform/data', store, 'catalog.json');
     await Bun.write(oldCatalog, JSON.stringify({ schema: 1, targets: {} }));
@@ -600,6 +601,33 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     expect((await (await page.request.get(filesPageUrl)).json()).hash).toBe(verifiedFiles!.hash);
     expect(await Bun.file(manifestPath).json()).toEqual(localManifest);
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
+
+    // Deploy a later version through Author and retain the old self-update receipt.
+    await Bun.write(storeReadme, `${await Bun.file(storeReadme).text()}\nAuthor update fixture.\n`);
+    gitAt(storeSource, 'add', 'README.md');
+    gitAt(storeSource, 'commit', '-m', 'Store update through Author');
+    const authorCommit = gitAt(storeSource, 'rev-parse', 'HEAD');
+    const authorReply = await page.request.post(`${instance.origin}/api/web/call`, { data: {
+      target: 'author.submit', args: { item: { name: 'store', dir: storeSource, commit: authorCommit, intent: { changes: ['Update Store through Author'] } } },
+    } });
+    expect(authorReply.ok(), await authorReply.text()).toBe(true);
+    const authorReceipt = await authorReply.json();
+    expect(authorReceipt.member).toMatchObject({ sourceCommit: authorCommit, expectedActiveHash: pendingReceipt.member.hash });
+    await expect.poll(async () => {
+      const response = await page.request.get(`${instance.origin}/api/web/pages/store/main`);
+      return response.ok() && (await response.json()).hash;
+    }, { timeout: 25_000 }).toBe(authorReceipt.member.hash);
+    for (const url of [appsUrl, storeTabUrl]) {
+      await page.goto(url);
+      await expect(storeRow.getByText('Installed', { exact: true })).toBeVisible();
+      await storeRow.getByRole('button', { name: 'Details', exact: true }).click();
+      const details = page.getByRole('dialog', { name: 'App Store' });
+      await expect(details.getByText(authorReceipt.member.hash.slice(0, 12), { exact: true })).toBeVisible();
+      const receipt = details.getByRole('region', { name: 'Submission receipt' });
+      await expect(receipt.getByText('Status needs verification', { exact: true })).toBeVisible();
+      await expect(storeRow.getByText('Status needs verification', { exact: true })).toHaveCount(0);
+    }
+    expect(readStoreReceipt()).toBe(pendingJson);
 
     const second = await createInitialInstallationInstance('chrona-store-second-', 1);
     try {

@@ -478,7 +478,7 @@ export default defineChronaPage(function AppStore() {
       const commitLink = item.latestCommit && item.officialUrl?.startsWith('https://github.com/')
         ? `${item.officialUrl.replace(/\.git$/, '')}/commit/${item.latestCommit}` : undefined;
       const detailBadge = item.update && item.update !== 'unchecked' && item.status === 'installed'
-        ? <Badge variant={item.update === 'current' ? 'success' : 'warning'}>{updateLabels[item.update]}</Badge>
+        ? <Badge variant={item.update === 'current' || item.update === 'updated' ? 'success' : 'warning'}>{updateLabels[item.update]}</Badge>
         : item.status !== 'available'
           ? <Badge variant={item.status === 'installed' ? 'success' : item.status === 'rejected' ? 'danger' : 'neutral'}>{status[item.status]}</Badge>
           : undefined;
@@ -499,16 +499,16 @@ export default defineChronaPage(function AppStore() {
           {otherPages.length > 0 && <SectionPanel title={t('Other app pages', '其他应用页面')}>
             <List>{otherPages.map(page => <li key={page.id}><a href={`/p/${encodeURIComponent(page.module)}/${encodeURIComponent(page.id)}`}>{page.title}</a></li>)}</List>
           </SectionPanel>}
-          {item.activeHash && item.update && <Stack>
+          {item.activeHash && <Stack>
             <div className="store-detail-kv">
               <div className="store-detail-kv-row">
                 <span className="store-detail-kv-label">{t('Version status', '版本状态')}</span>
-                <span className="store-detail-kv-value">{updateLabels[item.update]}</span>
+                <span className="store-detail-kv-value">{item.update && item.update !== 'unchecked' ? updateLabels[item.update] : item.status === 'inactive' ? status.inactive : status.installed}</span>
               </div>
-              {currentWorkspace && <div className="store-detail-kv-row">
-                <span className="store-detail-kv-label">{t('Installed source commit', '已安装源码提交')}</span>
-                <code className="store-detail-kv-value">{currentWorkspace.sourceCommit.slice(0, 12)}</code>
-              </div>}
+              <div className="store-detail-kv-row">
+                <span className="store-detail-kv-label">{currentWorkspace ? t('Installed source commit', '已安装源码提交') : t('Installed version hash', '已安装版本哈希')}</span>
+                <code className="store-detail-kv-value">{(currentWorkspace?.sourceCommit ?? item.activeHash).slice(0, 12)}</code>
+              </div>
               {item.latestCommit && <div className="store-detail-kv-row">
                 <span className="store-detail-kv-label">{upstreamCommitLabel}</span>
                 <span className="store-detail-kv-value">

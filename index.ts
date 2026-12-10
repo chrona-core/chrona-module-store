@@ -221,8 +221,7 @@ async function catalogOffer(release: Release, apps: App[]) {
         !row.callError && saved?.state !== 'approved' && saved?.state !== 'rejected');
     });
     const submission = lastUpdate && submissionDetails(await savedSubmission(lastUpdate), app);
-    const update = submission?.state === 'unconfirmed' ? 'unconfirmed'
-      : self && submission?.state === 'active' && ['unchecked', 'current'].includes(check.update) ? 'updated' : check.update;
+    const update = self && submission?.state === 'active' && ['unchecked', 'current'].includes(check.update) ? 'updated' : check.update;
     return { ...offer, ...check, update, ...(submission ? { submission } : {}) } satisfies Offer;
   } catch (error) {
     console.error(JSON.stringify({ component: 'store', event: 'catalog_status_failed', app: release.name, error: String(error) }));
