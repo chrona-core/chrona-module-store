@@ -54,7 +54,7 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
-      "commit": "64b2ed58fdf1fcef4670cc5d0fe2eb2f4bba1d1a"
+      "commit": "f15c9581867877b02d140518a1187e0f68d817a6"
     },
     "device-access": {
       "repository": "https://github.com/chrona-core/chrona-module-device-access",
