@@ -168,6 +168,24 @@
       }
     },
     {
+      "name": "update-notes",
+      "description": "Read the Git commit messages between the installed version and the checked official update.",
+      "visibility": ["owner"],
+      "agentCallable": false,
+      "idempotent": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "commit": { "type": "string" },
+          "moduleId": { "type": "string" },
+          "activeHash": { "type": "string" }
+        },
+        "required": ["name", "commit", "moduleId", "activeHash"]
+      },
+      "output": { "type": "object" }
+    },
+    {
       "name": "compare",
       "description": "Compare the installed source commit with the checked official commit in the app Git workspace.",
       "visibility": [

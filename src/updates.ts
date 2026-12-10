@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chrona, ModelError } from 'chrona';
-import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, workspaceState } from './repository';
+import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, readCommitNotes, workspaceState } from './repository';
 import { admit, db, observe, requests, type Receipt, type Target } from './submissions';
 import { commitId, type Offer, type Release, type Workspace } from './catalog';
 
@@ -153,6 +153,12 @@ export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Ch
 export async function exportActive(app: ActiveApp, to: string) {
   const admissionId = await admit(exactTarget(app), `store:export:${crypto.randomUUID()}`);
   return chrona.call('modules.source', { moduleId: app.id, hash: app.activeHash, to, admissionId });
+}
+
+export async function updateNotes(release: Release, app: ActiveApp, commit: string) {
+  const { latestCommit, workspace } = await cachedUpdate(release, app);
+  if (latestCommit !== commit || !workspace?.origin) throw new ModelError('conflict', 'Official version changed. Check updates again.');
+  return readCommitNotes(workspace.repository, workspace.sourceCommit, commit);
 }
 
 export async function compareActive(release: Release, app: ActiveApp, commit: string) {

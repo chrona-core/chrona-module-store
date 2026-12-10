@@ -9,6 +9,7 @@
       "descriptionEn": "Create, inspect, and submit Chrona application materials.",
       "category": "Developer tools",
       "categoryZh": "开发工具",
+      "icon": "hammer",
       "requires": [],
       "commit": "715aba0d125983d8aba56e53f0363de9cf682ac2"
     },
@@ -20,6 +21,7 @@
       "descriptionEn": "Chat with configured providers and continue private conversations.",
       "category": "Core",
       "categoryZh": "核心组件",
+      "icon": "message-square",
       "requires": [
         "web"
       ],
@@ -33,6 +35,7 @@
       "descriptionEn": "Run conversations through a local Codex CLI.",
       "category": "Providers",
       "categoryZh": "执行提供方",
+      "icon": "terminal",
       "requires": [],
       "unavailable": "公开仓库提供源码，安装需要已构建的模块发行材料。",
       "unavailableEn": "The public repository provides source. A built module release is required.",
@@ -46,6 +49,7 @@
       "descriptionEn": "Link a device and manage access to its capabilities.",
       "category": "Connectivity",
       "categoryZh": "连接",
+      "icon": "laptop",
       "requires": [
         "web"
       ],
@@ -59,6 +63,7 @@
       "descriptionEn": "Connect directly to an OpenAI-compatible model API.",
       "category": "Providers",
       "categoryZh": "执行提供方",
+      "icon": "zap",
       "requires": [],
       "commit": "0431e5968010f7d939201d667946c4cd592f139b"
     },
@@ -70,6 +75,7 @@
       "descriptionEn": "Browse, edit, and organize documents and view file history.",
       "category": "Productivity",
       "categoryZh": "效率工具",
+      "icon": "folder-open",
       "requires": [
         "web"
       ],
@@ -85,6 +91,7 @@
       "descriptionEn": "Expose an authenticated MCP endpoint for the owner’s agents.",
       "category": "Developer tools",
       "categoryZh": "开发工具",
+      "icon": "plug",
       "requires": [],
       "commit": "dcc5106eef6bdbdf5e46a45a86f15c941bc80e95"
     },
@@ -96,6 +103,7 @@
       "descriptionEn": "Store and recall memories in a local SQLite database.",
       "category": "Productivity",
       "categoryZh": "效率工具",
+      "icon": "database",
       "requires": [],
       "commit": "8705f31b119426d3c59e6a0d07345a40a9a6d693"
     },
@@ -107,6 +115,7 @@
       "descriptionEn": "Track goals, preferences, and follow-up work.",
       "category": "Productivity",
       "categoryZh": "效率工具",
+      "icon": "brain",
       "requires": [
         "web"
       ],
@@ -121,6 +130,7 @@
       "descriptionEn": "Manage notifications, quiet hours, and delivery channels.",
       "category": "Productivity",
       "categoryZh": "效率工具",
+      "icon": "bell",
       "requires": []
     },
     "pi": {
@@ -131,6 +141,7 @@
       "descriptionEn": "Run conversations and agent work through a local Pi executable.",
       "category": "Providers",
       "categoryZh": "执行提供方",
+      "icon": "cpu",
       "requires": [],
       "commit": "7c843edb12073c751ab4ae897d1d3bd56e7ebc76"
     },
@@ -142,6 +153,7 @@
       "descriptionEn": "Connect private conversations and notifications to QQ.",
       "category": "Connectivity",
       "categoryZh": "连接",
+      "icon": "messages-square",
       "requires": [
         "chat",
         "notify"
@@ -156,6 +168,7 @@
       "descriptionEn": "Schedule one-time or repeating reminders.",
       "category": "Productivity",
       "categoryZh": "效率工具",
+      "icon": "clock",
       "requires": [
         "web",
         "notify"
@@ -170,6 +183,7 @@
       "descriptionEn": "Use Pi or Codex through a remote Chrona provider daemon.",
       "category": "Providers",
       "categoryZh": "执行提供方",
+      "icon": "server",
       "requires": [],
       "commit": "2bb5221075c8e54e634aa62c989a91aa0126f622"
     },
@@ -181,6 +195,7 @@
       "descriptionEn": "Browse the official Chrona catalog and request installations.",
       "category": "Core",
       "categoryZh": "核心组件",
+      "icon": "store",
       "requires": [
         "web"
       ],
@@ -194,6 +209,7 @@
       "descriptionEn": "Open the Chrona browser interface for apps, settings, and activity.",
       "category": "Core",
       "categoryZh": "核心组件",
+      "icon": "globe",
       "requires": [],
       "commit": "7bacd2bbececdb027a1e45c0fdef5ef754ee57c6"
     }

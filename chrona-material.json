@@ -6,18 +6,25 @@
     "bun.lock",
     "catalog.json",
     "index.ts",
+    "meta.json",
     "module.json",
     "package.json",
     "src/App.tsx",
     "src/catalog.ts",
+    "src/icons.ts",
     "src/repository.ts",
+    "src/store.css",
     "src/submissions.ts",
     "src/updates.ts"
   ],
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "9a69a7bc41aa066f4798fa35f09c89fab66eda44cbbe48ccd63ad8ed842c93c1"
+      "sha256": "c098103778151b8c36b3dea9623ecf1852d7c7020d4a712bce995eea2d0d5c1a"
+    },
+    {
+      "path": "dist/page.css",
+      "sha256": "72f708ae261f02d894f6e55807447c02cafec2cc52931d0a6ed84da86a107acb"
     }
   ],
   "build": {

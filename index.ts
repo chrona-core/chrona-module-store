@@ -2,9 +2,10 @@ import { existsSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
+import meta from './meta.json';
 import { commitId, readCatalog, type Offer, type Release } from './src/catalog';
 import { fetchInstall } from './src/repository';
-import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, type App } from './src/updates';
+import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
 import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requests, type Receipt, type Request } from './src/submissions';
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
@@ -67,7 +68,7 @@ function submissionDetails({ request, receipt, call }: Submission, app?: App): O
 }
 
 function present(release: Release, apps: App[], submission: Submission): Offer {
-  const { name, title, titleZh, description, descriptionEn, category, categoryZh, commit, requirements, requirementsEn, unavailable, unavailableEn } = release;
+  const { name, title, titleZh, description, descriptionEn, category, categoryZh, icon, commit, requirements, requirementsEn, unavailable, unavailableEn } = release;
   const app = apps.find(row => row.name === name);
   const { receipt, call, request } = submission;
   const removableModuleId = app?.activeHash && app.status !== 'migrating' ? app.id : undefined;
@@ -80,7 +81,7 @@ function present(release: Release, apps: App[], submission: Submission): Offer {
   else if (call || request && !receipt && !resumable(submission)) status = 'unconfirmed';
   else if (app?.activeHash || receipt?.state === 'approved') status = 'inactive';
   else if (unavailable) status = 'unavailable';
-  return { name, title, titleZh, description, descriptionEn, category, categoryZh, commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
+  return { name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
     ...(removableModuleId ? { removableModuleId, activeHash: app?.activeHash ?? undefined } : {}),
     submission: submissionDetails(submission, app),
     ...(receipt?.state === 'pending_approval' && receipt.approvalId ? { approvalId: receipt.approvalId } : {}) };
@@ -180,10 +181,11 @@ on('activated', async () => {
   const web = chrona.dependencies.web;
   if (!web) throw new Error('App Store requires Web');
   await chrona.call({ moduleId: web, tool: 'page-set' }, {
-    id: 'main', title: 'App Store', description: 'Browse official apps, install them, and check for updates.',
-    localizations: { 'zh-CN': { title: '应用商店', description: '浏览官方应用，安装应用并检查更新。' } },
-    layout: 'document', tools: ['catalog', 'install', 'uninstall', 'check-update', 'update', 'compare', 'export', 'workspace'],
+    id: 'main', title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),
+    localizations: { 'zh-CN': { title: meta.titleZh, description: meta.description } },
+    layout: 'document', match: { slot: 'apps.tab' }, tools: ['catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace'],
     javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(),
+    css: await Bun.file(join(chrona.paths.module, 'dist/page.css')).text(),
   });
   return {};
 });
@@ -242,6 +244,7 @@ on('tool', async event => {
       const result = await exportActive(app, directory);
       return { result: { ...result, path: join(chrona.paths.content, directory) } };
     }
+    if (event.id === 'update-notes') return { result: await updateNotes(pinned, app, String(event.args.commit)) };
     if (event.id === 'compare') return { result: { files: await compareActive(pinned, app, String(event.args.commit)) } };
     throw new ModelError('invalid', 'Unknown App Store action');
   } finally {

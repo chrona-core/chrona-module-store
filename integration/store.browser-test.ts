@@ -6,9 +6,11 @@ import { expect, test, viewports } from '../../chrona-module-web/browser-test.fi
 import { createInitialInstallationInstance } from '../../chrona-module-web/integration/initial-installation.fixture';
 import { moduleInstallResultSchema } from '../../Chrona/packages/contracts/src/steward/module-lifecycle';
 
+import storeMeta from '../meta.json';
+
 const workspace = resolve(import.meta.dir, '../..');
 
-test('[JOURNEY-018] [WEB-041] [WEB-062] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
+test('[JOURNEY-018] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   test.setTimeout(150_000);
   const instance = await createInitialInstallationInstance('chrona-store-', 1);
@@ -84,24 +86,48 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await page.getByLabel('Confirm new password', { exact: true }).fill('synthetic-store-password');
     await page.getByRole('button', { name: 'Set password and sign in' }).click();
     await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/auth/status`)).json()).toMatchObject({ authenticated: true });
-    await page.goto(`${instance.origin}/apps`);
-    const catalogReply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.catalog');
+    const appsUrl = `${instance.origin}/apps`;
+    const storeTabUrl = `${appsUrl}?tab=store/main`;
+    const standaloneUrl = `${instance.origin}/p/store/main`;
     const storeCard = page.locator('.app-launch[href="/p/store/main"]');
-    await expect(storeCard).toHaveText(/App Store.*Browse official apps/);
-    const explore = page.getByRole('link', { name: 'Explore apps', exact: true });
-    await expect(explore).toHaveAttribute('href', '/p/store/main');
-    await expect(storeCard).toHaveAttribute('href', '/p/store/main');
-    await storeCard.click();
+    const storeTab = page.getByRole('tab', { name: storeMeta.title, exact: true });
+    const myAppsTab = page.getByRole('tab', { name: 'My apps', exact: true });
+    const goToStore = () => page.goto(storeTabUrl);
+    await page.goto(appsUrl);
+    await expect(myAppsTab).toHaveAttribute('aria-selected', 'true');
+    await expect(storeCard).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Explore apps', exact: true })).toHaveCount(0);
+    const pages = await (await page.request.get(`${instance.origin}/api/web/pages`)).json();
+    expect(pages.find((entry: { module: string; id: string }) => entry.module === 'store' && entry.id === 'main')).toMatchObject({
+      title: storeMeta.title, icon: storeMeta.icon, match: { slot: 'apps.tab' }, revision: expect.any(String),
+      localizations: { 'zh-CN': { title: storeMeta.titleZh, description: storeMeta.description } },
+    });
+    const catalogReply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.catalog');
+    await storeTab.click();
+    await expect(page).toHaveURL(storeTabUrl);
     const reply = await catalogReply;
     expect(reply.ok(), await reply.text()).toBe(true);
-    await expect(page.getByRole('heading', { name: 'App Store' })).toBeVisible();
-    await expect(page.locator('.ui-item-list > li')).toHaveCount(Object.keys(catalog.applications).length);
-    await expect(page.getByRole('button', { name: 'Install Direct' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Unavailable fixture Unavailable/ })).toBeVisible();
-    await page.goto(`${instance.origin}/apps`);
-    await explore.click();
-    await page.getByRole('button', { name: /^Unavailable fixture Unavailable/ }).click();
-    await expect(page.getByText('Fixture release is unavailable.')).toBeVisible();
+    await expect(storeTab).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel', { name: storeMeta.title })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Apps');
+    const cards = page.locator('.chrona-page-grid > section');
+    const card = (title: string) => page.getByRole('region', { name: title, exact: true });
+    await expect(cards).toHaveCount(Object.keys(catalog.applications).length);
+    await page.goBack();
+    await expect(page).toHaveURL(appsUrl);
+    await expect(myAppsTab).toHaveAttribute('aria-selected', 'true');
+    await page.goForward();
+    await expect(page).toHaveURL(storeTabUrl);
+    await page.reload();
+    await expect(storeTab).toHaveAttribute('aria-selected', 'true');
+    await expect(card('Direct').getByRole('button', { name: 'Install Direct' })).toBeVisible();
+    await expect(card(catalog.applications.files.title).locator('svg.lucide-folder-open')).toBeVisible();
+    const unavailable = card('Unavailable fixture');
+    await expect(unavailable.getByText('Unavailable for installation')).toBeVisible();
+    await unavailable.getByRole('button', { name: 'Details', exact: true }).click();
+    const unavailableDetails = page.getByRole('dialog', { name: 'Unavailable fixture' });
+    await expect(unavailableDetails.getByText('Fixture release is unavailable.')).toBeVisible();
+    await unavailableDetails.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Install Missing commit' }).click();
     await expect(page.getByRole('alert')).toContainText('Git fetch failed');
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
@@ -117,25 +143,24 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     const decision = page.waitForResponse(response => /\/api\/web\/approvals\/[^/]+\/resolve$/.test(response.url()));
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     expect(await (await decision).json()).toMatchObject({ status: 'approved' });
-    await page.goto(`${instance.origin}/p/store/main`);
-    await expect(page.getByRole('button', { name: /^Files Installed/ })).toBeVisible();
+    await goToStore();
+    await expect(card('Files').getByText('Installed', { exact: true })).toBeVisible();
     await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(200);
+    const filesRegistration = await (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).json();
+    expect(['folder', 'folder-open']).toContain(filesRegistration.icon);
     expect(instance.lock()).toMatchObject({ state: 'live', pid: server.pid });
 
-    await page.goto(`${instance.origin}/apps`);
-    await storeCard.locator('..').getByRole('button', { name: 'Pin to navigation' }).click();
-    await expect(page.locator('.shell-pinned').getByRole('link', { name: 'App Store' })).toBeVisible();
-    const search = page.getByRole('searchbox');
-    await search.fill('check for updates');
-    await expect(storeCard).toBeVisible();
-    await page.getByRole('combobox', { name: 'Language' }).click();
-    await page.getByRole('option', { name: '简体中文' }).click();
-    await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
-    await expect(storeCard).toHaveCount(0);
-    await expect(page.locator('.shell-pinned').getByRole('link', { name: '应用商店' })).toBeVisible();
-    await search.fill('检查更新');
-    await expect(storeCard).toContainText('浏览官方应用，安装应用并检查更新。');
-    await storeCard.locator('..').getByRole('button', { name: '取消固定' }).click();
+    await page.evaluate(({ moduleId, title }) => localStorage.setItem('chrona.web.pinned-apps', JSON.stringify([{ moduleId, pageId: 'main', title }])), {
+      moduleId: store, title: storeMeta.title,
+    });
+    await page.goto(appsUrl);
+    const pinnedStore = page.locator('.shell-pinned').getByRole('link', { name: storeMeta.title });
+    await expect(pinnedStore.locator('svg.lucide-store')).toBeVisible();
+    await expect(pinnedStore).toHaveAttribute('href', '/p/store/main');
+    await pinnedStore.click();
+    await expect(page).toHaveURL(standaloneUrl);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(storeMeta.title);
+    await expect(page.getByRole('button', { name: 'Check updates', exact: true })).toBeVisible();
 
     for (const language of ['en', 'zh-CN']) {
       for (const theme of ['light', 'dark']) {
@@ -145,37 +170,55 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
         }, { language, theme });
         for (const viewport of viewports) {
           await page.setViewportSize(viewport);
-          await page.goto(`${instance.origin}/apps`);
-          await expect(storeCard.locator('strong')).toHaveText(language === 'en' ? 'App Store' : '应用商店');
-          await expect(storeCard.locator('p')).toHaveText(language === 'en' ? 'Browse official apps, install them, and check for updates.' : '浏览官方应用，安装应用并检查更新。');
+          await page.goto(appsUrl);
+          await expect(page.locator('html')).toHaveAttribute('lang', language);
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          const zh = language === 'zh-CN';
+          const tab = page.getByRole('tab', { name: zh ? storeMeta.titleZh : storeMeta.title, exact: true });
           const filesCard = page.locator('.app-launch[href="/p/files/main"]');
-          await expect(filesCard.locator('strong')).toHaveText(language === 'en' ? 'Documents' : '文档');
-          const exploreLocalized = page.getByRole('link', { name: language === 'en' ? 'Explore apps' : '探索应用', exact: true });
-          await expect(exploreLocalized).toBeVisible();
+          await expect(filesCard.locator('strong')).toHaveText(filesRegistration.localizations?.[language]?.title ?? filesRegistration.title);
+          await expect(filesCard.locator(`svg.lucide-${filesRegistration.icon}`)).toBeVisible();
+          await expect(storeCard).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-          if (viewport.width === 390 && language === 'zh-CN' && theme === 'dark') {
+          if (viewport.width === 390 && zh && theme === 'dark') {
             await page.screenshot({ path: info.outputPath('apps-390-dark-zh.png') });
           }
-          await exploreLocalized.click();
-          await expect(page.getByRole('heading', { name: language === 'en' ? 'App Store' : '应用商店', exact: true })).toBeVisible();
+          await tab.click();
+          await expect(tab).toHaveAttribute('aria-selected', 'true');
+          await expect(page.getByRole('heading', { level: 1 })).toHaveText(zh ? '应用' : 'Apps');
+          await expect(page.getByRole('button', { name: zh ? '检查更新' : 'Check updates', exact: true })).toBeVisible();
+          const panel = page.getByRole('tabpanel', { name: zh ? storeMeta.titleZh : storeMeta.title });
+          await expect(panel.getByRole('searchbox', { name: zh ? '搜索应用' : 'Search apps' })).toBeVisible();
+          await expect(cards).toHaveCount(Object.keys(catalog.applications).length);
+          const [first, second] = await cards.evaluateAll(elements => elements.slice(0, 2).map(element => element.getBoundingClientRect().toJSON()));
+          if (viewport.width === 390) {
+            expect(second.x).toBe(first.x);
+            expect(second.y).toBeGreaterThan(first.y);
+          } else {
+            expect(second.y).toBe(first.y);
+            expect(second.x).toBeGreaterThan(first.x);
+          }
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
-          if (viewport.width === 390 && language === 'zh-CN' && theme === 'dark') {
-            await page.screenshot({ path: info.outputPath('store-390-dark-zh.png') });
+          if ((theme === 'dark' && language === 'zh-CN') || (theme === 'light' && language === 'en')) {
+            await page.screenshot({ path: info.outputPath(`store-${viewport.width}-${theme}-${language}.png`) });
           }
         }
       }
     }
     await page.evaluate(() => localStorage.setItem('chrona.web.language', 'en'));
-    await page.goto(`${instance.origin}/p/store/main`);
-    const uninstall = page.getByRole('button', { name: 'Uninstall Files', exact: true });
-    await uninstall.click();
+    await goToStore();
+    const uninstall = async () => {
+      await card('Files').getByRole('button', { name: 'More actions for Files' }).click();
+      await page.getByRole('menuitem', { name: 'Uninstall', exact: true }).click();
+    };
+    await uninstall();
     const confirmation = page.getByRole('alertdialog', { name: 'Uninstall Files?' });
     const cancel = confirmation.getByRole('button', { name: 'Cancel', exact: true });
     await expect(cancel).toBeFocused();
     await cancel.click();
     await expect(confirmation).toBeHidden();
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
-    await uninstall.click();
+    await uninstall();
     const uninstallReply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.uninstall');
     await confirmation.getByRole('button', { name: 'Request uninstall' }).click();
     const { approvalId: removalId } = await (await uninstallReply).json();
@@ -189,23 +232,22 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await page.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
     expect(await (await removed).json()).toMatchObject({ status: 'approved' });
     await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(404);
-    await page.goto(`${instance.origin}/p/store/main`);
+    await goToStore();
     await page.getByRole('button', { name: 'Install Files', exact: true }).click();
     await review.click();
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(200);
-    await page.goto(`${instance.origin}/p/store/main`);
+    await goToStore();
     const check = page.getByRole('button', { name: 'Check updates' });
-    const rows = page.locator('.ui-item-list > li');
-    const row = (title: string) => rows.filter({ has: page.getByRole('button', { name: new RegExp(`^${title} `) }) });
-    const filesRow = row('Files');
-    const storeRow = row('App Store');
-    const webRow = row('Web');
+    const filesRow = card('Files');
+    const storeRow = card('App Store');
+    const webRow = card('Web');
+    const filesDetails = page.getByRole('dialog', { name: 'Files' });
     // Preinstalled Store has only release material. The official branch has already advanced.
     const storeReadme = join(storeSource, 'README.md');
     await Bun.write(storeReadme, `${await Bun.file(storeReadme).text()}\nOfficial update fixture.\n`);
     gitAt(storeSource, 'add', 'README.md');
-    gitAt(storeSource, 'commit', '-m', 'Official update');
+    gitAt(storeSource, 'commit', '-m', 'Official Store update', '-m', 'Refresh the Store catalog documentation.');
     await check.click();
     await expect(filesRow.getByText('Up to date', { exact: true })).toBeVisible({ timeout: 45_000 });
     await expect(storeRow.getByRole('button', { name: 'Update App Store', exact: true })).toBeVisible();
@@ -226,30 +268,60 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     const updatedSource = join(source, 'index.ts');
     await Bun.write(updatedSource, `${await Bun.file(updatedSource).text()}\n// Official update fixture.\n`);
     git('add', 'module.json', 'index.ts');
-    git('commit', '-m', 'Official update');
+    git('commit', '-m', 'Update Files capabilities', '-m', 'Enable the new application configuration.');
+    git('commit', '--allow-empty', '-m', 'Document what changed');
     await check.click();
     await expect(filesRow.getByRole('button', { name: 'Update Files', exact: true })).toBeVisible({ timeout: 45_000 });
     await expect(storeRow.getByRole('button', { name: 'Update App Store', exact: true })).toBeVisible();
-    await filesRow.getByRole('button', { name: /^Files Update available/ }).click();
-    await filesRow.getByRole('button', { name: 'Compare changes' }).click();
-    await expect(filesRow.getByText('module.json · Changed')).toBeVisible();
-    await expect(filesRow.getByRole('figure', { name: /^index\.ts / })).toContainText('// Official update fixture.');
+    await filesRow.getByRole('button', { name: 'Details', exact: true }).click();
+    await filesDetails.getByRole('button', { name: 'Compare changes' }).click();
+    await expect(filesDetails.getByText('module.json · Changed')).toBeVisible();
+    await expect(filesDetails.getByRole('figure', { name: /^index\.ts / })).toContainText('// Official update fixture.');
     const exportedResponse = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.export');
-    await filesRow.getByRole('button', { name: 'Export installed version' }).click();
+    await filesDetails.getByRole('button', { name: 'Export installed version' }).click();
     const exportResult = await (await exportedResponse).json();
     expect(await Bun.file(join(exportResult.path, 'module.json')).json()).toEqual(await Bun.file(join(files, 'module.json')).json());
-    await expect(filesRow.getByText('Exported to the Chrona host')).toBeVisible();
+    await expect(filesDetails.getByText('Exported to the Chrona host')).toBeVisible();
+    await filesDetails.getByRole('button', { name: 'Close', exact: true }).click();
+    const updateFiles = filesRow.getByRole('button', { name: 'Update Files', exact: true });
+    const filesReview = page.getByRole('alertdialog', { name: 'Update Files?' });
+    let failedNotes = false;
+    await page.route('**/api/web/call', route => {
+      if (!failedNotes && route.request().postDataJSON()?.target === 'store.update-notes') {
+        failedNotes = true;
+        return route.fulfill({ status: 500, json: { code: 'unavailable', message: 'Fixture could not load update notes' } });
+      }
+      return route.continue();
+    });
+    await updateFiles.click();
+    await expect(filesReview.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+    const notes = filesReview.getByRole('region', { name: 'Update notes' });
+    await expect(notes.getByText('Could not load commit messages.', { exact: true })).toBeVisible();
+    await notes.getByRole('button', { name: 'Retry', exact: true }).click();
+    await expect(notes.getByText('Document what changed', { exact: true })).toBeVisible();
+    await page.unroute('**/api/web/call');
+    await expect(notes.getByText('Update Files capabilities', { exact: true })).toBeVisible();
+    await expect(notes.getByText('Enable the new application configuration.', { exact: true })).toBeVisible();
+    await expect(notes.getByText('Pinned Files fixture', { exact: true })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    await filesRow.getByRole('button', { name: 'Update Files', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Update Files?' }).getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(filesRow.getByRole('button', { name: 'Update Files', exact: true })).toBeVisible();
-    await filesRow.getByRole('button', { name: 'Update Files', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Update Files?' }).getByRole('button', { name: 'Request update' }).click();
+    await page.screenshot({ path: info.outputPath('store-update-notes-390.png') });
+    await page.keyboard.press('Escape');
+    await expect(filesReview).toBeHidden();
+    await expect(updateFiles).toBeFocused();
+    expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
+    await updateFiles.click();
+    await filesReview.getByRole('button', { name: 'Request update' }).click();
     await filesRow.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
-    await page.goto(`${instance.origin}/p/store/main`);
+    await goToStore();
     await expect(filesRow.getByText('Up to date', { exact: true })).toBeVisible();
-    const verifiedFilesHash = (await (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).json()).hash;
+    const filesPageUrl = `${instance.origin}/api/web/pages/files/main`;
+    let verifiedFilesHash: string | undefined;
+    await expect.poll(async () => {
+      const response = await page.request.get(filesPageUrl);
+      verifiedFilesHash = response.ok() ? (await response.json()).hash : undefined;
+      return verifiedFilesHash;
+    }).toMatch(/^[a-f0-9]{64}$/);
     const oldStoreHash = (await (await page.request.get(`${instance.origin}/api/web/pages/store/main`)).json()).hash;
     // Recreate the durable state after saving an update request, before the SDK dispatch.
     expect((await server.stop()).code).toBe(0);
@@ -269,9 +341,11 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     beforeDispatch.close();
     server = instance.start();
     await expect.poll(async () => { try { return (await instance.get('/ready')).status; } catch { return 0; } }).toBe(200);
-    await page.goto(`${instance.origin}/p/store/main`);
+    await goToStore();
     await storeRow.getByRole('button', { name: 'Update App Store', exact: true }).click();
-    await page.getByRole('alertdialog', { name: 'Update App Store?' }).getByRole('button', { name: 'Request update' }).click();
+    const storeReview = page.getByRole('alertdialog', { name: 'Update App Store?' });
+    await expect(storeReview.getByText('Refresh the Store catalog documentation.')).toBeVisible();
+    await storeReview.getByRole('button', { name: 'Request update' }).click();
     try {
       await expect.poll(async () => {
         const response = await page.request.get(`${instance.origin}/api/web/pages/store/main`);
@@ -281,16 +355,16 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
       const { stderr } = await server.stop();
       throw new Error(stderr.split('\n').filter(line => line.includes('module-build') || line.includes('module-git-build')).join('\n'), { cause: error });
     }
-    await page.goto(`${instance.origin}/p/store/main`);
-    await expect(storeRow.getByText('Up to date', { exact: true })).toBeVisible();
+    await expect(storeRow.getByText('Up to date', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(storeTabUrl);
     const savedUpdate = new Database(storeDbPath, { readonly: true });
     const { receiptJson } = savedUpdate.query<{ receiptJson: string }, [string]>('SELECT receiptJson FROM git_submissions WHERE key = ?').get(updateKey)!;
     savedUpdate.close();
     expect(JSON.parse(receiptJson)).toMatchObject({ requestKey: updateKey, admissionId, member: { sourceCommit: storeCommit } });
     // Local Git work must survive checking and attempting an official update.
-    await filesRow.getByRole('button', { name: /^Files Up to date/ }).click();
+    await filesRow.getByRole('button', { name: 'Details', exact: true }).click();
     const workspaceReply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.workspace');
-    await filesRow.getByRole('button', { name: 'Open Git workspace' }).click();
+    await filesDetails.getByRole('button', { name: 'Open Git workspace' }).click();
     const { repository } = await (await workspaceReply).json();
     expect(typeof repository).toBe('string');
     const manifestPath = join(repository, 'module.json');
@@ -300,10 +374,9 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     await Bun.write(updatedManifest, JSON.stringify({ ...await Bun.file(updatedManifest).json(), description: 'Another official version' }));
     git('add', 'module.json');
     git('commit', '-m', 'Newer official update');
-    await page.goto(`${instance.origin}/p/store/main`);
+    await goToStore();
     await check.click();
     const modified = filesRow.getByText('Official update · Local changes', { exact: true });
-    const updateFiles = filesRow.getByRole('button', { name: 'Update Files', exact: true });
     await expect(modified).toBeVisible({ timeout: 45_000 });
     await expect(updateFiles).toHaveCount(0);
     gitAt(repository, 'add', 'module.json');
@@ -317,11 +390,11 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
     expect((await checkedDivergence).ok()).toBe(true);
     await expect(modified).toBeVisible();
     await expect(updateFiles).toHaveCount(0);
-    await filesRow.getByRole('button', { name: /^Files Official update/ }).click();
-    await filesRow.getByRole('button', { name: 'Compare changes' }).click();
-    await expect(filesRow.getByText('module.json · Changed')).toBeVisible();
-    await filesRow.getByRole('button', { name: 'Export installed version' }).click();
-    await expect(filesRow.getByText('Exported to the Chrona host')).toBeVisible();
+    await filesRow.getByRole('button', { name: 'Details', exact: true }).click();
+    await filesDetails.getByRole('button', { name: 'Compare changes' }).click();
+    await expect(filesDetails.getByText('module.json · Changed')).toBeVisible();
+    await filesDetails.getByRole('button', { name: 'Export installed version' }).click();
+    await expect(filesDetails.getByText('Exported to the Chrona host')).toBeVisible();
     const currentPage = await (await page.request.get(`${instance.origin}/api/web/pages/store/main`)).json();
     const kernelAfterUpdate = new Database(join(instance.dataDir, 'chrona.db'), { readonly: true });
     const filesId = kernelAfterUpdate.query<{ id: string }, []>("SELECT id FROM Module WHERE name = 'files'").get()!.id;
@@ -331,7 +404,7 @@ exec "${gitPath}" -c "url.file://${source}.insteadOf=https://github.com/chrona-c
       args: { name: 'files', moduleId: filesId, activeHash: verifiedFilesHash, commit: git('rev-parse', 'HEAD') },
     } });
     expect(response.ok(), await response.text()).toBe(false);
-    expect((await (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).json()).hash).toBe(verifiedFilesHash);
+    expect((await (await page.request.get(filesPageUrl)).json()).hash).toBe(verifiedFilesHash);
     expect(await Bun.file(manifestPath).json()).toEqual(localManifest);
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
   } finally {

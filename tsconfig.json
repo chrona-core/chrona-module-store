@@ -13,8 +13,9 @@
       "@chrona/web-ui": ["../chrona-module-web/sdk/web-ui.d.ts"],
       "@chrona/web-ui/build-page": ["../chrona-module-web/sdk/build-page.js"],
       "react": ["../chrona-module-web/node_modules/@types/react"],
-      "react/jsx-runtime": ["../chrona-module-web/node_modules/@types/react/jsx-runtime"]
+      "react/jsx-runtime": ["../chrona-module-web/node_modules/@types/react/jsx-runtime"],
+      "lucide-react": ["../chrona-module-web/node_modules/lucide-react"]
     }
   },
-  "include": ["index.ts", "src", "*.test.ts"]
+  "include": ["index.ts", "src", "scripts", "*.test.ts"]
 }

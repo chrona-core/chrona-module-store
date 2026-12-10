@@ -6,6 +6,7 @@ export type Release = {
   descriptionEn?: string;
   category: string;
   categoryZh?: string;
+  icon?: string;
   commit: string;
   repository: string;
   unavailable?: string;
@@ -19,7 +20,7 @@ export type Upstream = { url: string; branch: string };
 export type Workspace = { repository: string; sourceCommit: string; upstream: Upstream;
   origin?: 'host' | 'store'; upstreamConfigured?: boolean };
 
-export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn'> & {
+export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'icon' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn'> & {
   missing: string[];
   status: 'available' | 'unavailable' | 'checking' | 'pending_approval' | 'installed' | 'inactive' | 'rejected' | 'unconfirmed';
   approvalId?: string;
@@ -31,6 +32,12 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
   update?: 'unchecked' | 'current' | 'available' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed';
   updateError?: string;
+};
+
+export type UpdateNotes = {
+  from: string;
+  commits: { commit: string; message: string }[];
+  truncated: boolean;
 };
 
 export type Comparison = {
@@ -52,14 +59,16 @@ export function readCatalog(value: unknown): Release[] {
       !optionalText(entry.titleZh) || !optionalText(entry.categoryZh) || !optionalText(entry.descriptionEn) ||
       !optionalText(entry.requirements) || !optionalText(entry.requirementsEn) ||
       !optionalText(entry.unavailable) || !optionalText(entry.unavailableEn) ||
+      (entry.icon !== undefined && (typeof entry.icon !== 'string' || !slug.test(entry.icon))) ||
       typeof entry.repository !== 'string' || !/^https:\/\/github\.com\/chrona-core\/chrona-module-[a-z0-9-]+$/.test(entry.repository) ||
       typeof entry.commit !== 'string' || !commitId.test(entry.commit) ||
       !Array.isArray(entry.requires) || !entry.requires.every(dep => typeof dep === 'string' && slug.test(dep) && dep !== name)) {
       throw new Error(`Invalid catalog entry: ${name}`);
     }
-    const { title, titleZh, description, descriptionEn, category, categoryZh, commit, repository, requires,
+    const { title, titleZh, description, descriptionEn, category, categoryZh, icon, commit, repository, requires,
       requirements, requirementsEn, unavailable, unavailableEn } = entry;
-    return { name, title, titleZh, description, descriptionEn, category, categoryZh, commit, repository, requires,
+    return { name, title, titleZh, description, descriptionEn, category, categoryZh,
+      ...(typeof icon === 'string' ? { icon } : {}), commit, repository, requires,
       requirements, requirementsEn, unavailable, unavailableEn };
   });
 }

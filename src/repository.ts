@@ -103,6 +103,20 @@ export async function workspaceState(repository: string) {
   return { head: output.trim(), dirty: status.output.length > 0 };
 }
 
+export async function readCommitNotes(repository: string, before: string, after: string) {
+  const limit = 20;
+  const { output } = await git(repository, ['log', '--no-show-signature', '--no-notes', '--encoding=UTF-8',
+    '--format=%H%x00%B', '-z', `--max-count=${limit + 1}`, `${before}..${after}`, '--']);
+  const fields = output ? output.slice(0, -1).split('\0') : [];
+  const commits = [];
+  for (let index = 0; index < Math.min(fields.length, limit * 2); index += 2) {
+    const commit = fields[index]!;
+    const message = fields[index + 1]!.trim();
+    commits.push({ commit, message: message.length > 2000 ? `${message.slice(0, 2000)}…` : message });
+  }
+  return { from: before, commits, truncated: fields.length > limit * 2 };
+}
+
 export async function compareCommits(repository: string, before: string, after: string) {
   const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames'];
   const { output } = await git(repository, [...args, '--name-status', '-z', before, after, '--']);

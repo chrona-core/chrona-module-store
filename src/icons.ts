@@ -1,0 +1,30 @@
+import {
+  Activity, BarChart3, Bell, Bot, Brain, Clock, Cpu, Database, Folder, FolderOpen, Globe, Hammer, Laptop,
+  Mail, MessageSquare, MessagesSquare, Package, Plug, Server, Store, Terminal, Wrench, Zap,
+} from 'lucide-react';
+
+export const storeIcons = new Map(Object.entries({
+  activity: Activity,
+  'bar-chart-3': BarChart3,
+  bell: Bell,
+  bot: Bot,
+  brain: Brain,
+  clock: Clock,
+  cpu: Cpu,
+  database: Database,
+  folder: Folder,
+  'folder-open': FolderOpen,
+  globe: Globe,
+  hammer: Hammer,
+  laptop: Laptop,
+  mail: Mail,
+  'message-square': MessageSquare,
+  'messages-square': MessagesSquare,
+  package: Package,
+  plug: Plug,
+  server: Server,
+  store: Store,
+  terminal: Terminal,
+  wrench: Wrench,
+  zap: Zap,
+}));

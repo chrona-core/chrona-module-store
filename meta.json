@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "title": "App Store",
+  "titleZh": "应用商店",
+  "description": "浏览 Chrona 官方应用目录并申请安装。",
+  "descriptionEn": "Browse the official Chrona catalog and request installations.",
+  "category": "Core",
+  "categoryZh": "核心组件",
+  "icon": "store"
+}
