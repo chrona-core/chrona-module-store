@@ -12,6 +12,7 @@
     "src/App.tsx",
     "src/access.ts",
     "src/catalog.ts",
+    "src/github.ts",
     "src/icons.ts",
     "src/repository.ts",
     "src/store.css",
@@ -21,7 +22,7 @@
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "c098103778151b8c36b3dea9623ecf1852d7c7020d4a712bce995eea2d0d5c1a"
+      "sha256": "cdf312e4e3c76e8297c8ddf1e8c1560207165df06ae988575c394cb27d1dbb71"
     },
     {
       "path": "dist/page.css",

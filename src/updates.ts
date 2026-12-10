@@ -6,9 +6,9 @@ import { admit, db, observe, requests, type Receipt, type Target } from './submi
 import { commitId, type Offer, type Release, type Workspace } from './catalog';
 import { privateGitToken } from './access';
 
-export type App = { name: string; id: string; activeHash: string | null; status: string };
+export type App = { name: string; id: string; activeHash: string | null; status: string; description?: string };
 export type ActiveApp = App & { activeHash: string };
-type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace'> & { update: NonNullable<Offer['update']> };
+type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace' | 'source'> & { update: NonNullable<Offer['update']> };
 
 // Keep the old Store's exact material evidence available for legacy Git onboarding.
 db.exec(`CREATE TABLE IF NOT EXISTS official_material (repository TEXT NOT NULL, commit_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(repository, commit_id));
@@ -41,7 +41,7 @@ async function readWorkspace(release: Release, app: ActiveApp) {
   const checked = seededLegacy.get(app.id, release.repository, app.activeHash);
   const knownCommit = !checked && seedCommit && commitId.test(seedCommit) ? seedCommit : undefined;
   const submitted = requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash);
-  if (!checked?.verified && !submitted && (!release.private || await privateGitToken())) {
+  if (!release.custom && !checked?.verified && !submitted && (!release.private || await privateGitToken())) {
     const root = await mkdtemp(join(chrona.paths.content, 'store-seed-'));
     const gitDir = join(root, 'source');
     try {
@@ -75,7 +75,7 @@ async function readWorkspace(release: Release, app: ActiveApp) {
 export async function openWorkspace(release: Release, app: ActiveApp, configure = true): Promise<Workspace> {
   const source = await readWorkspace(release, app);
   const { repository, sourceCommit } = source;
-  const catalogUpstream = { url: release.repository, branch: 'main' };
+  const catalogUpstream = { url: release.repository, branch: release.branch ?? 'main' };
   let workspace: Workspace = { repository, sourceCommit, upstream: catalogUpstream };
   if (source.upstream) workspace = { ...workspace, upstream: source.upstream, origin: 'host' };
   else if (legacyOrigin.get(app.id, release.repository)) workspace.origin = 'store';
@@ -93,7 +93,10 @@ export async function openWorkspace(release: Release, app: ActiveApp, configure 
       }
     }
   }
-  if (workspace.origin && configure) workspace.upstreamConfigured = await ensureUpstream(repository, workspace.upstream);
+  if (release.custom && !workspace.origin && release.repository) {
+    workspace = { ...workspace, origin: 'configured' };
+  }
+  if (workspace.origin && configure && !release.custom) workspace.upstreamConfigured = await ensureUpstream(repository, workspace.upstream);
   return workspace;
 }
 
@@ -108,25 +111,31 @@ async function inspect(release: Release, app: ActiveApp, workspace: Workspace, l
   const worktree = await workspaceState(repository);
   if (!activeCanFollow || worktree.dirty || !await isAncestor(repository, worktree.head, latestCommit)) {
     const noIncoming = sourceCommit === latestCommit || await isAncestor(repository, latestCommit, sourceCommit);
-    return { ...result, update: noIncoming ? 'local' : 'modified' };
+    const approvedAhead = release.custom && !worktree.dirty && worktree.head === sourceCommit && sourceCommit !== latestCommit && noIncoming;
+    return { ...result, update: approvedAhead ? 'ahead' : noIncoming ? 'local' : 'modified' };
   }
   if (sourceCommit === latestCommit) return { ...result, update: 'current' };
   if (release.unavailable && release.commit === latestCommit) return { ...result, update: 'unavailable' };
   return { ...result, update: 'available' };
 }
 
-export async function checkUpdate(release: Release, app: ActiveApp): Promise<Check> {
+export async function checkUpdate(release: Release, app: ActiveApp, source?: Offer['source']): Promise<Check> {
   let result: Check;
   let workspace: Workspace | undefined;
   try {
     workspace = await openWorkspace(release, app);
-    const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
-    result = await inspect(release, app, workspace, latestCommit);
+    if (!workspace.upstream.url) result = { update: 'unchecked', workspace };
+    else {
+      const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
+      result = await inspect(release, app, workspace, latestCommit);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.error(JSON.stringify({ component: 'store', event: 'update_check_failed', app: release.name, error: message }));
     result = { update: 'check_failed', workspace, updateError: message.slice(0, 500) };
   }
+  const verifiedOfficial = !release.custom && result.workspace?.origin && result.workspace.upstream.url === release.repository;
+  result = { ...result, source: verifiedOfficial ? 'official' : source };
   db.query('INSERT OR REPLACE INTO git_checks VALUES (?, ?, ?)').run(app.id, app.activeHash, JSON.stringify(result));
   return result;
 }
@@ -144,7 +153,7 @@ export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Ch
   try {
     const workspace = await openWorkspace(release, app, false);
     if (workspace.upstream.url !== previous.officialUrl || workspace.upstream.branch !== previous.workspace.upstream.branch) return { update: 'unchecked' };
-    return await inspect(release, app, { ...workspace, upstreamConfigured: previous.workspace.upstreamConfigured }, previous.latestCommit);
+    return { ...await inspect(release, app, { ...workspace, upstreamConfigured: previous.workspace.upstreamConfigured }, previous.latestCommit), source: previous.source };
   } catch (error) {
     console.error(JSON.stringify({ component: 'store', event: 'cached_check_failed', app: app.name, error: String(error) }));
     return { update: 'unchecked' };

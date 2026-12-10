@@ -10,6 +10,8 @@ export type Release = {
   commit: string;
   repository: string;
   private?: true;
+  custom?: boolean;
+  branch?: string;
   unavailable?: string;
   unavailableEn?: string;
   requires: string[];
@@ -19,7 +21,9 @@ export type Release = {
 
 export type Upstream = { url: string; branch: string };
 export type Workspace = { repository: string; sourceCommit: string; upstream: Upstream;
-  origin?: 'host' | 'store'; upstreamConfigured?: boolean };
+  origin?: 'host' | 'store' | 'configured'; upstreamConfigured?: boolean };
+
+export type Publication = { commit: string; files: string[]; upstream?: Upstream; before?: string };
 
 export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'icon' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn'> & {
   missing: string[];
@@ -30,8 +34,10 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   latestCommit?: string;
   officialUrl?: string;
   workspace?: Workspace;
+  source?: 'official' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
+  runtimeStatus?: string;
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
-  update?: 'unchecked' | 'current' | 'available' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed';
+  update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed';
   updateError?: string;
 };
 

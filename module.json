@@ -21,12 +21,27 @@
       "name": "store_github_read",
       "label": "GitHub private repository access",
       "fields": [{ "name": "pat", "label": "Read-only GitHub token" }]
+    },
+    {
+      "name": "store_github",
+      "label": "GitHub install and publish access",
+      "fields": [{ "name": "pat", "label": "GitHub token" }]
     }
   ],
   "data": {
     "schema": 1
   },
   "tools": [
+    { "name": "settings", "description": "Configure GitHub credentials", "visibility": ["owner"], "agentCallable": false,
+      "parameters": { "type": "object", "properties": { "action": { "type": "string", "enum": ["read", "save"] }, "input": { "type": "object", "properties": {} } } }, "output": { "type": "object" } },
+    { "name": "preview-github", "description": "Inspect the exact default GitHub commit and module", "visibility": ["owner"], "agentCallable": false, "readOnly": true,
+      "parameters": { "type": "object", "properties": { "url": { "type": "string" } }, "required": ["url"] }, "output": { "type": "object" } },
+    { "name": "install-github", "description": "Submit the confirmed GitHub commit for installation", "visibility": ["owner"], "agentCallable": false,
+      "parameters": { "type": "object", "properties": { "url": { "type": "string" }, "commit": { "type": "string" } }, "required": ["url", "commit"] }, "output": { "type": "object" } },
+    { "name": "preview-publish", "description": "Preview the approved local source commit and files", "visibility": ["owner"], "agentCallable": false, "readOnly": true,
+      "parameters": { "type": "object", "properties": { "name": { "type": "string" }, "moduleId": { "type": "string" }, "activeHash": { "type": "string" } }, "required": ["name", "moduleId", "activeHash"] }, "output": { "type": "object" } },
+    { "name": "publish", "description": "Push the approved commit to a new or configured GitHub repository", "visibility": ["owner"], "agentCallable": false,
+      "parameters": { "type": "object", "properties": { "name": { "type": "string" }, "moduleId": { "type": "string" }, "activeHash": { "type": "string" }, "commit": { "type": "string" }, "repositoryName": { "type": "string" }, "private": { "type": "boolean" }, "url": { "type": "string" }, "branch": { "type": "string" }, "before": { "type": "string" } }, "required": ["name", "moduleId", "activeHash", "commit"] }, "output": { "type": "object" } },
     {
       "name": "catalog",
       "description": "Read the built-in official repository catalog and the current installation status.",
@@ -37,7 +52,7 @@
       "readOnly": true,
       "parameters": {
         "type": "object",
-        "properties": {}
+        "properties": { "library": { "type": "boolean" } }
       },
       "output": {
         "type": "object",

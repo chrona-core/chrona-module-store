@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
 import { commitId, readCatalog, type Offer, type Release } from './src/catalog';
-import { fetchInstall } from './src/repository';
-import { privateAccessUnavailable, privateGitToken } from './src/access';
+import { fetchInstall, inspectRemote, workspaceRemote } from './src/repository';
+import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
+import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
 import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
 import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requests, type Receipt, type Request } from './src/submissions';
 
@@ -107,7 +108,7 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
   const app = apps.find(row => row.name === release.name);
   const installation = await installSubmission(pinned, app);
   let offer = present(pinned, apps, installation);
-  let upstream = { url: release.repository, branch: 'main' };
+  let upstream = { url: release.repository, branch: release.branch ?? 'main' };
   let key = installation.key;
   let request = resumable(installation);
   if (update) {
@@ -148,7 +149,7 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
       admissionId: request.admissionId,
       item: { name: release.name, dir, commit: release.commit,
-        intent: { changes: [`${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`] } },
+        intent: { changes: [`${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } },
     }, { key }));
     settled = true;
     const submitted = { key, request, receipt };
@@ -166,7 +167,8 @@ async function install(pinned: Release, release: Release, update?: { moduleId: s
 
 async function catalogOffer(release: Release, apps: App[]) {
   const app = apps.find(row => row.name === release.name);
-  const offer = present(release, apps, await installSubmission(release, app));
+  const offer = { ...present(release, apps, release.commit ? await installSubmission(release, app) : { key: '' }),
+    runtimeStatus: app?.status };
   if (!app?.activeHash || app.status === 'migrating') return offer;
   const pending = await updateSubmission(release, app);
   const check = await cachedUpdate(release, { ...app, activeHash: app.activeHash });
@@ -178,15 +180,35 @@ async function catalogOffer(release: Release, apps: App[]) {
   return { ...offer, ...check, ...(lastUpdate ? { submission: submissionDetails(await savedSubmission(lastUpdate), app) } : {}) };
 }
 
+async function resolveCustom(app: App, known?: Release, discoverBranch = false) {
+  if (known || !app.activeHash) return known ?? customRelease(app);
+  const bare = customRelease(app);
+  const workspace = await openWorkspace(bare, { ...app, activeHash: app.activeHash }, false);
+  const remote = await workspaceRemote(workspace.repository) ?? publishedRemote(app.id);
+  const release = customRelease(app, remote);
+  if (discoverBranch && release.repository && !release.branch) {
+    const stage = await mkdtemp(join(chrona.paths.content, 'store-remote-'));
+    try { release.branch = (await inspectRemote(stage, release.repository, await releaseToken(release))).branch; }
+    finally { await rm(stage, { recursive: true, force: true }); }
+  }
+  return release;
+}
+
+const storeTools = ['catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
+  'preview-github', 'install-github', 'preview-publish', 'publish'];
+
 on('activated', async () => {
   const web = chrona.dependencies.web;
   if (!web) throw new Error('App Store requires Web');
+  const assets = { javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(), css: await Bun.file(join(chrona.paths.module, 'dist/page.css')).text() };
   await chrona.call({ moduleId: web, tool: 'page-set' }, {
     id: 'main', title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),
     localizations: { 'zh-CN': { title: meta.titleZh, description: meta.description } },
-    layout: 'document', match: { slot: 'apps.tab' }, tools: ['catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace'],
-    javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(),
-    css: await Bun.file(join(chrona.paths.module, 'dist/page.css')).text(),
+    layout: 'document', match: { slot: 'apps.tab' }, tools: storeTools, ...assets,
+  });
+  await chrona.call({ moduleId: web, tool: 'page-set' }, {
+    id: 'library', title: 'My apps', localizations: { 'zh-CN': { title: '我的应用' } },
+    layout: 'document', match: { slot: 'apps.home' }, props: { library: true }, tools: storeTools, ...assets,
   });
   return {};
 });
@@ -201,18 +223,45 @@ on('tool', async event => {
     console.error(JSON.stringify({ component: 'store', event: 'catalog_read_failed', error: String(error) }));
     throw new ModelError('unavailable', 'Cannot read the official catalog');
   });
+  const custom = customReleases();
+  if (event.id === 'settings') {
+    return { result: { version: 1, values: {}, managedCredentials: ['store_github_read', githubAccess], sections: [{
+      id: 'github', title: 'GitHub', fields: await Promise.all([
+        { name: 'store_github_read', label: 'Antigravity read-only token' }, { name: githubAccess, label: 'GitHub access token' },
+      ].map(async secret => ({ key: secret.name, kind: 'secret', label: secret.label, secretName: secret.name, secretField: 'pat', configured: Boolean(await privateGitToken(secret.name)) }))),
+    }] } };
+  }
   if (event.id === 'catalog') {
     const apps = await listApps();
     const privateAccess = catalog.some(release => release.private) && Boolean(await privateGitToken());
-    return { result: { items: await Promise.all(catalog.map(release => catalogOffer(
+    const known = [...catalog, ...custom.filter(release => !catalog.some(item => item.name === release.name))];
+    if (event.args.library === true) {
+      const installed = apps.filter(app => app.activeHash);
+      return { result: { items: await Promise.all(installed.map(app => catalogOffer(known.find(item => item.name === app.name) ?? customRelease(app), apps))) } };
+    }
+    return { result: { items: await Promise.all(known.map(release => catalogOffer(
       release.private && !privateAccess ? { ...release, ...privateAccessUnavailable } : release, apps,
     ))) } };
+  }
+  if (event.id === 'preview-github') return { result: await previewGitHub(String(event.args.url)) };
+  if (event.id === 'install-github') {
+    const release = await previewGitHub(String(event.args.url), String(event.args.commit));
+    if (catalog.some(item => item.name === release.name)) throw new ModelError('conflict', 'Install this official module from its catalog card');
+    const existing = custom.find(item => item.name === release.name);
+    if (existing && existing.repository !== release.repository) throw new ModelError('conflict', 'This application name is registered to another GitHub repository');
+    if (inFlight.has(release.name)) throw new ModelError('conflict', 'Another Store action for this app is in progress');
+    inFlight.add(release.name);
+    try {
+      if ((await listApps()).some(app => app.name === release.name && app.activeHash)) throw new ModelError('conflict', 'This application is already installed');
+      saveCustomRelease(release);
+      return { result: { item: await install(release, release) } };
+    } finally { inFlight.delete(release.name); }
   }
   if (event.id === 'uninstall') {
     const { moduleId } = event.args;
     const installed = (await listApps()).find(app => app.id === moduleId);
-    if (!installed?.activeHash || !catalog.some(release => release.name === installed.name)) {
-      throw new ModelError('not_found', 'Installed catalog application not found. Refresh the catalog.');
+    if (!installed?.activeHash) {
+      throw new ModelError('not_found', 'Installed application not found. Refresh the catalog.');
     }
     if (!event.call?.id) throw new ModelError('invalid', 'Uninstall requires a tracked request');
     const removal = await chrona.call('modules.remove', { moduleId: installed.id, reason: 'Uninstall requested through App Store' },
@@ -224,8 +273,10 @@ on('tool', async event => {
     if (removal.status !== 'pending_approval') throw new ModelError('unknown', 'Check existing approvals for the uninstall request.');
     return { result: { approvalId: removal.approvalId } };
   }
-  const pinned = catalog.find(item => item.name === event.args.name);
-  if (!pinned) throw new ModelError('not_found', 'Catalog application not found');
+  const installedApp = (await listApps()).find(item => item.name === event.args.name);
+  const pinned = catalog.find(item => item.name === event.args.name) ?? (installedApp && await resolveCustom(installedApp,
+    custom.find(item => item.name === installedApp.name), ['check-update', 'update', 'preview-publish', 'publish'].includes(event.id)));
+  if (!pinned) throw new ModelError('not_found', 'Application not found');
   if (inFlight.has(pinned.name)) throw new ModelError('conflict', 'Another Store action for this app is in progress. Refresh the catalog.');
   inFlight.add(pinned.name);
   try {
@@ -237,11 +288,34 @@ on('tool', async event => {
       const update = event.id === 'update' ? { moduleId: String(event.args.moduleId), activeHash: String(event.args.activeHash) } : undefined;
       return { result: { item: await install(pinned, { ...pinned, commit }, update) } };
     }
-    const installed = (await listApps()).find(item => item.name === pinned.name);
+    const installed = installedApp;
     if (!installed?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');
     const app = { ...installed, activeHash: installed.activeHash };
-    if (event.id === 'check-update') return { result: await checkUpdate(pinned, app) };
+    if (event.id === 'check-update') {
+      const source = pinned.custom ? pinned.repository ? await githubVisibility(pinned.repository) : 'local' : undefined;
+      return { result: await checkUpdate(pinned, app, source) };
+    }
     if (event.args.moduleId !== app.id || event.args.activeHash !== app.activeHash) throw new ModelError('conflict', 'Installed version changed. Refresh the catalog.');
+    if (event.id === 'preview-publish' || event.id === 'publish') {
+      if (!pinned.custom) throw new ModelError('conflict', 'Publish is available for local and custom applications');
+      const workspace = await openWorkspace(pinned, app, false);
+      const { repository, sourceCommit, upstream } = workspace;
+      if (event.id === 'preview-publish') return { result: pinned.repository
+        ? await previewPush(pinned, workspace) : await previewPublication(repository, sourceCommit) };
+      if (event.args.commit !== sourceCommit) throw new ModelError('conflict', 'Approved source changed. Preview it again');
+      if (pinned.repository) {
+        const result = await push(pinned, workspace, { url: String(event.args.url), branch: String(event.args.branch) }, String(event.args.before));
+        await checkUpdate(pinned, app, await githubVisibility(result.url));
+        return { result };
+      }
+      if (event.args.url || typeof event.args.repositoryName !== 'string' || typeof event.args.private !== 'boolean') {
+        throw new ModelError('conflict', 'Choose a repository name and visibility, then preview again');
+      }
+      const result = await publish(app, repository, sourceCommit, event.args.repositoryName, event.args.private);
+      const released = customRelease(app, { ...upstream, url: result.url, branch: 'main' });
+      await checkUpdate(released, app, event.args.private ? 'github-private' : 'github-public');
+      return { result };
+    }
     if (event.id === 'workspace') return { result: await openWorkspace(pinned, app) };
     if (event.id === 'export') {
       const directory = `exports/${app.name}-${crypto.randomUUID()}`;

@@ -46,6 +46,51 @@ export async function fetchInstall(directory: string, release: Release, commit: 
   if (output.trim() !== commit) throw new Error('Fetched commit differs from the official catalog');
 }
 
+export async function inspectRemote(directory: string, url: string, token?: string) {
+  await initBare(directory, '0'.repeat(40));
+  const auth = token ? { url, token } : undefined;
+  const { output } = await git(directory, ['ls-remote', '--symref', '--exit-code', url, 'HEAD'], { auth });
+  const [, branch] = /^ref: refs\/heads\/([^\t\r\n]+)\tHEAD$/m.exec(output) ?? [];
+  const [, commit] = /^([a-f0-9]{40})\tHEAD$/m.exec(output) ?? [];
+  if (!branch || !commit) throw new Error('Could not resolve the default Git branch');
+  return { branch, commit };
+}
+
+export async function moduleAtCommit(directory: string, commit: string) {
+  const { output } = await git(directory, ['show', `${commit}:module.json`], { maxBuffer: 256 * 1024 });
+  return JSON.parse(output) as { name?: string; description?: string };
+}
+
+export async function workspaceRemote(directory: string) {
+  for (const remote of ['upstream', 'origin']) {
+    const url = (await git(directory, ['remote', 'get-url', remote], { allow: 2 })).output.trim();
+    if (!url) continue;
+    const ref = (await git(directory, ['for-each-ref', '--format=%(symref)', `refs/remotes/${remote}/HEAD`])).output.trim();
+    const prefix = `refs/remotes/${remote}/`;
+    return { url, branch: ref.startsWith(prefix) ? ref.slice(prefix.length) : undefined };
+  }
+}
+
+export async function publishCommit(content: string, workspace: string, url: string, commit: string, token: string, branch = 'main') {
+  const stage = await mkdtemp(join(content, 'store-publish-'));
+  try {
+    await initBare(stage, commit);
+    await git(stage, ['fetch', '--no-tags', '--no-recurse-submodules', workspace, commit]);
+    await git(stage, ['check-ref-format', `refs/heads/${branch}`]);
+    await git(stage, ['push', '--no-verify', url, `${commit}:refs/heads/${branch}`], { auth: { url, token } });
+  } finally { await rm(stage, { recursive: true, force: true }); }
+}
+
+export async function bindOrigin(repository: string, url: string, branch: string) {
+  const current = await git(repository, ['remote', 'get-url', 'origin'], { allow: 2 });
+  if (current.code === 2) await git(repository, ['remote', 'add', '-t', branch, 'origin', url]);
+}
+
+export async function commitFiles(repository: string, commit: string) {
+  const { output } = await git(repository, ['ls-tree', '--name-only', '-rz', commit], { maxBuffer: 512 * 1024 });
+  return output.split('\0').filter(Boolean);
+}
+
 export async function findOfficialMaterial(directory: string, release: Release, exported: string) {
   const algorithm = release.commit.length === 64 ? 'sha256' : 'sha1';
   const url = release.repository;

@@ -3,11 +3,11 @@ import {
   AlertCircle, ArrowUpCircle, Download, ExternalLink, Package, RefreshCw, Store,
 } from 'lucide-react';
 import {
-  AlertDialog, Badge, Button, CodeBlock, CodeDiff, CollapsedText, Dialog, FilterBar, List, PageGrid, PageHeader, PageShell,
+  AlertDialog, Badge, Button, CodeBlock, CodeDiff, CollapsedText, Dialog, FilterBar, Input, List, PageGrid, PageHeader, PageShell,
   RowActionMenu, SectionPanel, Select, Stack, StatusBanner,
   defineChronaPage, useConfirmation, useLocale, useModuleHost, useModuleMutation, useModuleQuery,
 } from '@chrona/web-ui';
-import type { Comparison, Offer, UpdateNotes, Workspace } from './catalog';
+import type { Comparison, Offer, Publication, Release, UpdateNotes, Workspace } from './catalog';
 import { storeIcons } from './icons';
 
 type UpdateTarget = { name: string; moduleId: string; activeHash: string; commit: string };
@@ -33,7 +33,7 @@ function AppIcon({ icon, category, size = 18 }: { icon?: string; category: strin
 }
 
 function StoreCard({
-  idPrefix, item, title, category, description, badge, action, onDetails, uninstallAction, approvalId, t,
+  idPrefix, item, title, category, description, badge, action, onDetails, menu, approvalId, t,
 }: {
   idPrefix: string;
   item: Offer;
@@ -43,7 +43,7 @@ function StoreCard({
   badge?: React.ReactNode;
   action?: React.ReactNode;
   onDetails: () => void;
-  uninstallAction?: { label: string; danger: boolean; disabled: boolean; onClick: () => void };
+  menu: React.ComponentProps<typeof RowActionMenu>['items'];
   approvalId?: string;
   t: (en: string, cn: string) => string;
 }) {
@@ -72,7 +72,7 @@ function StoreCard({
     <div className="store-card-footer">
       <div className="store-card-secondary">
         <Button size="xs" variant="ghost" aria-haspopup="dialog" onClick={onDetails}>{t('Details', '详情')}</Button>
-        {uninstallAction && !approvalId && <RowActionMenu items={[uninstallAction]} label={t(`More actions for ${title}`, `${title}的更多操作`)} />}
+        {menu.length > 0 && !approvalId && <RowActionMenu items={menu} label={t(`More actions for ${title}`, `${title}的更多操作`)} />}
       </div>
       {action && <div className="store-card-primary">{action}</div>}
     </div>
@@ -92,12 +92,46 @@ export default defineChronaPage(function AppStore() {
   const confirm = useConfirmation();
   const host = useModuleHost();
   const embedded = host.props?.embedded === true;
+  const library = host.props.library === true;
+  const launchers = (host.props.launchers ?? []) as { module: string; id: string; title: string; description?: string; icon?: string }[];
+  const [pageFilter, setPageFilter] = useState('all');
+  const launchersByModule = useMemo(() => {
+    const byModule = new Map<string, typeof launchers[number]>();
+    for (const page of launchers) if (!byModule.has(page.module)) byModule.set(page.module, page);
+    return byModule;
+  }, [launchers]);
+  const [url, setUrl] = useState<string>();
+  const [publishing, setPublishing] = useState<Offer>();
+  const [repoName, setRepoName] = useState('');
+  const [repoVisibility, setRepoVisibility] = useState('private');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [checkFailures, setCheckFailures] = useState<string[]>([]);
-  const catalog = useModuleQuery<{ items: Offer[] }>('catalog', undefined, {
+  const catalog = useModuleQuery<{ items: Offer[] }>('catalog', library ? { library: true } : undefined, {
     refetchOnWindowFocus: 'always', refetchOnMount: 'always',
   });
   const install = useModuleMutation('install', { onSettled: () => catalog.refetch() });
+  const gitPreview = useModuleMutation<Release>('preview-github');
+  const gitInstall = useModuleMutation<{ item: Offer }>('install-github', { onSettled: () => catalog.refetch() });
+  const publishPreview = useModuleMutation<Publication>('preview-publish');
+  const publish = useModuleMutation<{ url: string }>('publish', { onSettled: () => catalog.refetch() });
+  const identity = (item: Offer) => ({ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash });
+  const startPublish = (item: Offer) => {
+    setPublishing(item);
+    setRepoName(`chrona-module-${item.name}`);
+    setRepoVisibility('private');
+    publish.reset();
+    publishPreview.reset();
+    publishPreview.mutate(identity(item));
+  };
+  const publicationPreview = publishPreview.data;
+  const pushTitle = t('Push to GitHub', '推送到 GitHub');
+  const publishTitle = t('Publish to GitHub', '上传到 GitHub');
+  const publicationTitle = publishing?.update === 'ahead' ? pushTitle : publishTitle;
+  const publicationAction = (item: Offer) => item.source === 'local' ? publishTitle
+    : item.update === 'ahead' && (item.source === 'github-private' || item.source === 'github-public') ? pushTitle : undefined;
+  const sourceLabels = { official: t('Official', '官方'), 'github-private': t('GitHub · Private', 'GitHub · 私有'),
+    'github-public': t('GitHub · Public', 'GitHub · 公开'), 'github-auth': t('GitHub · Access required', 'GitHub · 需授权'),
+    remote: t('Custom remote', '自定义远程'), local: t('Local only', '仅本地') };
   const uninstall = useModuleMutation<{ approvalId: string }>('uninstall');
   const update = useModuleMutation<{ item: Offer }>('update', { onSettled: () => catalog.refetch() });
   const notes = useModuleQuery<UpdateNotes>('update-notes', review?.target, { enabled: Boolean(review), retry: false });
@@ -148,6 +182,7 @@ export default defineChronaPage(function AppStore() {
   }, [shouldPoll, refetch]);
 
   const allItems = catalog.data?.items ?? [];
+  const gitResult = gitInstall.data && (allItems.find(item => item.name === gitInstall.data!.item.name) ?? gitInstall.data.item);
 
   const categories = useMemo(() => {
     const counts = new Map<string, { value: string; label: string; count: number }>();
@@ -163,14 +198,17 @@ export default defineChronaPage(function AppStore() {
   const updateCount = allItems.filter(item => item.update === 'available' && item.status !== 'checking').length;
 
   const term = search.trim().toLocaleLowerCase();
-  const hasFilters = Boolean(term) || selectedCategory !== 'all' || statusFilter !== 'all';
+  const hasFilters = Boolean(term) || selectedCategory !== 'all' || statusFilter !== 'all' || pageFilter !== 'all';
+  const resetFilters = () => { setSearch(''); setSelectedCategory('all'); setStatusFilter('all'); setPageFilter('all'); };
   const items = allItems.filter(item => {
+    const launcher = library ? launchersByModule.get(item.name) : undefined;
+    if (library && pageFilter !== 'all' && (pageFilter === 'pages') !== Boolean(launcher)) return false;
     if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
     if (statusFilter === 'installed' && item.status !== 'installed' && item.status !== 'inactive') return false;
     if (statusFilter === 'available' && item.status !== 'available') return false;
     if (statusFilter === 'updates' && item.update !== 'available') return false;
     if (!term) return true;
-    return [item.title, item.titleZh, item.name, item.description, item.descriptionEn, item.category, item.categoryZh]
+    return [launcher?.title, launcher?.description, item.title, item.titleZh, item.name, item.description, item.descriptionEn, item.category, item.categoryZh]
       .some(text => text?.toLocaleLowerCase().includes(term));
   });
 
@@ -188,6 +226,7 @@ export default defineChronaPage(function AppStore() {
     unchecked: t('Updates unchecked', '尚未检查更新'),
     current: t('Up to date', '已是最新版本'),
     available: t('Update available', '有可用更新'),
+    ahead: t('Local version ahead', '本地版本领先'),
     local: t('Local changes', '本地有改动'),
     modified: t('Official update · Local changes', '有官方更新 · 本地有改动'),
     unknown: t('No matching official release', '未匹配官方版本'),
@@ -210,6 +249,9 @@ export default defineChronaPage(function AppStore() {
 
   const activeDetailsItem = details ? allItems.find(item => item.name === details) : undefined;
   const refresh = () => void checkUpdates();
+  const installFromGit = !library && <Button size="sm" variant="outline" onClick={() => { setUrl(''); gitPreview.reset(); gitInstall.reset(); }}>
+    {t('Install from Git URL', '从 Git URL 安装')}
+  </Button>;
 
   const updateAction = <Button size="sm" variant="outline" onClick={refresh} loading={checkingUpdates} disabled={catalog.isFetching || checkingUpdates}>
     {!checkingUpdates && <RefreshCw size={14} aria-hidden="true" />}
@@ -232,9 +274,13 @@ export default defineChronaPage(function AppStore() {
     onSearchChange={setSearch}
     searchLabel={t('Search apps', '搜索应用')}
     searchPlaceholder={t('Name, category, or description', '名称、分类或简介')}
-    onReset={hasFilters ? () => { setSearch(''); setSelectedCategory('all'); setStatusFilter('all'); } : undefined}
+    onReset={hasFilters ? resetFilters : undefined}
     meta={catalog.data ? t(`${items.length} of ${allItems.length} apps`, `显示 ${items.length} / ${allItems.length} 个应用`) : undefined}
   >
+    {library && <Select label={t('App type', '应用类型')} value={pageFilter} onChange={setPageFilter} options={[
+      { value: 'all', label: t('All app types', '全部类型') }, { value: 'pages', label: t('With pages', '带页面应用') },
+      { value: 'background', label: t('Background and providers', '后台与提供方') },
+    ]} />}
     <Select
       label={t('Status', '状态')}
       hideLabel
@@ -246,7 +292,7 @@ export default defineChronaPage(function AppStore() {
 
   return <PageShell width={embedded ? 'full' : 'standard'}>
     {embedded ? <header className="store-embedded-toolbar">
-      <div className="store-embedded-actions">{headerBadge}{updateAction}</div>
+      <div className="store-embedded-actions">{headerBadge}{installFromGit}{updateAction}</div>
       {categoryFilters}
       {filters}
     </header> : <PageHeader
@@ -254,7 +300,7 @@ export default defineChronaPage(function AppStore() {
       title={t('App Store', '应用商店')}
       description={t('Browse official Chrona apps, install releases, and keep them up to date.', '浏览 Chrona 官方应用目录，安装发行版本并检查更新。')}
       badge={headerBadge}
-      actions={updateAction}
+      actions={<>{installFromGit}{updateAction}</>}
       tabs={categoryFilters}
       filters={filters}
     />}
@@ -275,24 +321,34 @@ export default defineChronaPage(function AppStore() {
     </div>}
 
     {catalog.isError && <StatusBanner tone="danger" title={t('The official catalog is unavailable.', '无法读取官方应用目录。')} />}
-    {checkingUpdates && <StatusBanner tone="info" title={t('Checking official releases…', '正在检查官方版本…')} />}
+    {checkingUpdates && <StatusBanner tone="info" title={t('Checking for updates…', '正在检查更新…')} />}
     {checkFailures.length > 0 && <StatusBanner tone="warning" title={t('Some update checks failed.', '部分应用检查更新失败。')}>{checkFailures.join(', ')}</StatusBanner>}
     {update.error && <StatusBanner tone="danger" title={t('Could not request the update.', '无法申请更新。')}>{update.error.message}</StatusBanner>}
     {install.error && <StatusBanner tone="danger" title={t('Could not complete the installation request.', '未能完成安装请求。')}>{install.error.message}</StatusBanner>}
     {uninstall.error && <StatusBanner tone="danger" title={t('Could not complete the uninstall request.', '未能完成卸载请求。')}>{uninstall.error.message}</StatusBanner>}
 
     {catalog.data && (items.length ? <PageGrid columns="equal">{items.map(item => {
+      const launcher = library ? launchersByModule.get(item.name) : undefined;
       const busy = (install.isPending && install.variables?.name === item.name) || (update.isPending && update.variables?.name === item.name);
-      const description = zh ? item.description : item.descriptionEn ?? item.description;
-      const title = zh ? item.titleZh ?? item.title : item.title;
+      const description = launcher?.description ?? (zh ? item.description : item.descriptionEn ?? item.description);
+      const title = launcher?.title ?? (zh ? item.titleZh ?? item.title : item.title);
       const category = zh ? item.categoryZh ?? item.category : item.category;
       const removableModuleId = item.removableModuleId;
       const removalApproval = uninstall.variables?.moduleId === removableModuleId ? uninstall.data?.approvalId : undefined;
       const approvalId = item.approvalId ?? removalApproval;
-      const uninstallAction = removableModuleId ? {
-        label: t('Uninstall', '卸载'), danger: true,
-        disabled: uninstall.isPending || catalog.isError, onClick: () => void requestUninstall(removableModuleId, title),
-      } : undefined;
+      const publishAction = library ? publicationAction(item) : undefined;
+      const menu: React.ComponentProps<typeof RowActionMenu>['items'] = [];
+      if (removableModuleId) {
+        if (library) {
+          menu.push(
+            { label: t('Manage app', '管理应用'), href: `/modules/${encodeURIComponent(removableModuleId)}` },
+            { label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } },
+            { label: t('Export installed version', '导出当前版本'), onClick: () => { setDetails(item.name); exported.mutate(identity(item)); } },
+          );
+          if (launcher && publishAction) menu.push({ label: publishAction, onClick: () => startPublish(item) });
+        }
+        menu.push({ label: t('Uninstall', '卸载'), danger: true, disabled: uninstall.isPending || catalog.isError, onClick: () => void requestUninstall(removableModuleId, title) });
+      }
       const badge = busy ? <Badge variant="info">{t('Submitting…', '正在提交…')}</Badge>
         : approvalId ? <Badge variant="warning">{status.pending_approval}</Badge>
           : item.update && item.update !== 'unchecked' && item.status === 'installed'
@@ -319,30 +375,79 @@ export default defineChronaPage(function AppStore() {
               {!busy && <Download size={13} aria-hidden="true" />}
               {t('Install', '安装')}
             </Button>
-            : undefined;
+            : launcher ? <Button size="xs" variant="primary" nativeButton={false} render={<a href={`/p/${encodeURIComponent(launcher.module)}/${encodeURIComponent(launcher.id)}`} />}>
+              {t('Open', '打开')}
+            </Button> : removableModuleId && publishAction ? <Button size="xs" variant="primary" onClick={() => startPublish(item)}>{publishAction}</Button>
+              : undefined;
 
       return <StoreCard
         key={item.name}
         idPrefix={idPrefix}
-        item={item}
+        item={launcher ? { ...item, icon: launcher.icon ?? item.icon } : item}
         title={title}
         category={category}
         description={description}
-        badge={badge}
+        badge={<>{library && <Badge variant="neutral">{item.source ? sourceLabels[item.source] : t('Source unchecked', '尚未检查来源')}</Badge>}
+          {library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
         action={primaryAction}
         onDetails={() => setDetails(item.name)}
-        uninstallAction={uninstallAction}
+        menu={menu}
         approvalId={approvalId}
         t={t}
       />;
-    })}</PageGrid> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : t('No official apps.', '暂无官方应用。')}
-      action={hasFilters ? <Button size="xs" variant="outline" onClick={() => { setSearch(''); setSelectedCategory('all'); setStatusFilter('all'); }}>{t('Reset filters', '重置筛选')}</Button> : undefined} />)}
+    })}</PageGrid> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : library ? t('No installed apps.', '暂无已安装应用。') : t('No official apps.', '暂无官方应用。')}
+      action={hasFilters ? <Button size="xs" variant="outline" onClick={resetFilters}>{t('Reset filters', '重置筛选')}</Button> : undefined} />)}
 
+    {url !== undefined && <Dialog open title={t('Install from Git URL', '从 Git URL 安装')} closeLabel={t('Cancel', '取消')} onClose={() => setUrl(undefined)}>
+      <form onSubmit={event => { event.preventDefault(); gitInstall.reset(); gitPreview.mutate({ url }); }}>
+        <Stack>
+          <Input label={t('GitHub repository URL', 'GitHub 仓库地址')} type="url" autoFocus required value={url} onChange={event => { setUrl(event.target.value); gitPreview.reset(); }} />
+          <Button type="submit" loading={gitPreview.isPending}>{t('Preview commit', '预览提交')}</Button>
+          {gitPreview.error && <StatusBanner tone="danger" title={gitPreview.error.message} />}
+          {gitPreview.data && <><CodeBlock code={`${gitPreview.data.name}\n${gitPreview.data.branch}\n${gitPreview.data.commit}`} />
+            <Button type="button" loading={gitInstall.isPending} disabled={Boolean(gitInstall.data)} onClick={() => gitInstall.mutate({ url, commit: gitPreview.data!.commit })}>{t('Request installation', '申请安装')}</Button></>}
+          {gitInstall.error && <StatusBanner tone="danger" title={gitInstall.error.message} />}
+          {gitResult?.approvalId && <a href={`/?approval=${encodeURIComponent(gitResult.approvalId)}`}>{t('Review approval', '查看审批')}</a>}
+          {gitResult && gitResult.status !== 'available' && <StatusBanner tone={gitResult.status === 'installed' ? 'success' : gitResult.status === 'rejected' ? 'danger' : 'info'} title={status[gitResult.status]}>{gitResult.submission?.error}</StatusBanner>}
+        </Stack>
+      </form>
+    </Dialog>}
+    {publishing && <Dialog open title={publicationTitle} closeLabel={t('Cancel', '取消')} onClose={() => setPublishing(undefined)}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!publicationPreview) return;
+        const target = publicationPreview.upstream
+          ? { ...publicationPreview.upstream, before: publicationPreview.before }
+          : { repositoryName: repoName, private: repoVisibility === 'private' };
+        publish.mutate({ ...identity(publishing), commit: publicationPreview.commit, ...target });
+      }}>
+        <Stack>
+          {publishing.update !== 'ahead' && <>
+            <Input label={t('Repository name', '仓库名称')} required value={repoName} onChange={event => setRepoName(event.target.value)} autoFocus />
+            <Select label={t('Visibility', '可见性')} value={repoVisibility} onChange={setRepoVisibility} options={[
+              { value: 'private', label: t('Private', '私有') }, { value: 'public', label: t('Public', '公开') },
+            ]} />
+          </>}
+          {publicationPreview?.upstream ? <CodeBlock code={`${publicationPreview.upstream.url}\n${publicationPreview.upstream.branch}\n${publicationPreview.before} → ${publicationPreview.commit}`} />
+            : <StatusBanner tone={repoVisibility === 'public' ? 'warning' : 'info'} title={repoVisibility === 'public'
+              ? t('Anyone will be able to read the source and its commit history.', '任何人都可以读取源码和提交历史。')
+              : t('The repository will include the approved Git commit and its history.', '仓库将包含已批准的 Git 提交及其历史。')} />}
+          {publicationPreview && <CodeBlock code={[publicationPreview.commit, ...publicationPreview.files].join('\n')} />}
+          {(publishPreview.error || publish.error) && <StatusBanner tone="danger" title={(publishPreview.error ?? publish.error)?.message} />}
+          {publish.data ? <a href={publish.data.url} target="_blank" rel="noreferrer">{t('Open GitHub repository', '打开 GitHub 仓库')}</a>
+            : <Button type="submit" disabled={!publicationPreview} loading={publish.isPending}>{publicationPreview?.upstream ? pushTitle
+              : repoVisibility === 'public' ? t('Publish publicly', '确认公开发布') : t('Create private repository and publish', '创建私有仓库并发布')}</Button>}
+        </Stack>
+      </form>
+    </Dialog>}
     {activeDetailsItem && (() => {
       const item = activeDetailsItem;
-      const title = zh ? item.titleZh ?? item.title : item.title;
+      const launcher = library ? launchersByModule.get(item.name) : undefined;
+      const title = launcher?.title ?? (zh ? item.titleZh ?? item.title : item.title);
       const category = zh ? item.categoryZh ?? item.category : item.category;
-      const description = zh ? item.description : item.descriptionEn ?? item.description;
+      const description = launcher?.description ?? (zh ? item.description : item.descriptionEn ?? item.description);
+      const otherPages = library ? launchers.filter(page => page.module === item.name && page.id !== launcher?.id) : [];
+      const upstreamCommitLabel = item.source === 'official' ? t('Official commit', '官方提交') : t('Upstream commit', '远程提交');
       const requirement = zh ? item.requirements : item.requirementsEn ?? item.requirements;
       const removableModuleId = item.removableModuleId;
       const identity = { name: item.name, moduleId: removableModuleId, activeHash: item.activeHash };
@@ -372,6 +477,9 @@ export default defineChronaPage(function AppStore() {
             </div>
           </div>
 
+          {otherPages.length > 0 && <SectionPanel title={t('Other app pages', '其他应用页面')}>
+            <List>{otherPages.map(page => <li key={page.id}><a href={`/p/${encodeURIComponent(page.module)}/${encodeURIComponent(page.id)}`}>{page.title}</a></li>)}</List>
+          </SectionPanel>}
           {item.activeHash && item.update && <Stack>
             <div className="store-detail-kv">
               <div className="store-detail-kv-row">
@@ -383,7 +491,7 @@ export default defineChronaPage(function AppStore() {
                 <code className="store-detail-kv-value">{currentWorkspace.sourceCommit.slice(0, 12)}</code>
               </div>}
               {item.latestCommit && <div className="store-detail-kv-row">
-                <span className="store-detail-kv-label">{t('Official commit', '官方提交')}</span>
+                <span className="store-detail-kv-label">{upstreamCommitLabel}</span>
                 <span className="store-detail-kv-value">
                   {commitLink
                     ? <a href={commitLink} target="_blank" rel="noreferrer">{item.latestCommit.slice(0, 12)}</a>
@@ -404,13 +512,15 @@ export default defineChronaPage(function AppStore() {
             </div>
             {viewedSource && source.error && <StatusBanner tone="danger" title={source.error.message} />}
             {viewedSource && currentWorkspace && <SectionPanel title={t('Git workspace on the Chrona host', 'Chrona 主机上的 Git 工作区')}>
-              <CodeBlock code={`${currentWorkspace.repository}\n${t('Installed commit', '已安装提交')} ${currentWorkspace.sourceCommit}${item.latestCommit ? `\n${t('Official commit', '官方提交')} ${item.latestCommit}` : ''}`} />
+              <CodeBlock code={`${currentWorkspace.repository}\n${t('Installed commit', '已安装提交')} ${currentWorkspace.sourceCommit}${item.latestCommit ? `\n${upstreamCommitLabel} ${item.latestCommit}` : ''}`} />
               {currentWorkspace.origin && <p>{currentWorkspace.origin === 'host'
                 ? t('Upstream verified by the Chrona host', '上游由 Chrona 主机核验')
-                : t('Upstream verified by the Store installation', '上游由商店安装记录核验')} · {currentWorkspace.upstream.branch} · <a href={currentWorkspace.upstream.url}>{t('Upstream repository', '上游仓库')}</a></p>}
+                : currentWorkspace.origin === 'configured'
+                  ? t('Configured Git remote', '已配置的 Git 远程')
+                  : t('Upstream verified by the Store installation', '上游由商店安装记录核验')} · {currentWorkspace.upstream.branch} · <a href={currentWorkspace.upstream.url}>{t('Upstream repository', '上游仓库')}</a></p>}
               {currentWorkspace.upstreamConfigured === false && <StatusBanner tone="warning" title={t('The existing upstream remote differs from the verified source. Its settings were preserved.', '已有 upstream 与已核验来源不同，原远程配置已保留。')} />}
-              {item.latestCommit && needsReview && <p>{t('Share this Git workspace and both commit IDs with your Agent. Ask it to check git status and git log, preserve local changes, and merge the selected official commit. When the merge is ready, submit its full commit ID with author.submit if Author is available.',
-                '可把此 Git 工作区和两个提交 ID 发给 Agent。请它先检查 git status 和 git log，保留本地改动，再合并选定的官方提交。合并完成并核对后，如已启用 Author，可用 author.submit 提交完整 commit ID。')}</p>}
+              {item.latestCommit && needsReview && <p>{t('Share this Git workspace and both commit IDs with your Agent. Ask it to check git status and git log, preserve local changes, and merge the selected upstream commit. When the merge is ready, submit its full commit ID with author.submit if Author is available.',
+                '可把此 Git 工作区和两个提交 ID 发给 Agent。请它先检查 git status 和 git log，保留本地改动，再合并选定的远程提交。合并完成并核对后，如已启用 Author，可用 author.submit 提交完整 commit ID。')}</p>}
             </SectionPanel>}
             {compared && comparison.error && <StatusBanner tone="danger" title={comparison.error.message} />}
             {compared && comparison.data && <SectionPanel title={t('Commit differences', '提交差异')} count={comparison.data.files.length}>
