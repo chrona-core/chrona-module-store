@@ -7,15 +7,12 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "typeRoots": ["../chrona-module-web/node_modules/@types", "../Chrona/node_modules/@types"],
+    "types": ["bun"],
     "paths": {
-      "chrona": ["../Chrona/packages/app-sdk/sdk.d.ts"],
-      "@chrona/web-ui": ["../chrona-module-web/sdk/web-ui.d.ts"],
-      "@chrona/web-ui/build-page": ["../chrona-module-web/sdk/build-page.js"],
-      "react": ["../chrona-module-web/node_modules/@types/react"],
-      "react/jsx-runtime": ["../chrona-module-web/node_modules/@types/react/jsx-runtime"],
-      "lucide-react": ["../chrona-module-web/node_modules/lucide-react"]
+      "chrona": ["./.chrona/chrona/sdk.d.ts"],
+      "@chrona/web-ui": ["./.chrona/web-ui/web-ui.d.ts"],
+      "@chrona/web-ui/build-page": ["./.chrona/web-ui/build-page.d.ts", "./.chrona/web-ui/build-page.js"]
     }
   },
-  "include": ["index.ts", "src", "scripts", "*.test.ts"]
+  "include": ["build.ts", "index.ts", "src"]
 }

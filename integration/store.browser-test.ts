@@ -1,16 +1,337 @@
 import { Database } from 'bun:sqlite';
-import { cp, mkdir } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { expect, test, viewports } from '../../chrona-module-web/browser-test.fixture';
 import { createInitialInstallationInstance } from '../../chrona-module-web/integration/initial-installation.fixture';
 import { moduleInstallResultSchema } from '../../Chrona/packages/contracts/src/steward/module-lifecycle';
+import { moduleMaterialDigest, moduleMaterialRecord, snapshotModuleMaterial } from '../../Chrona/packages/kernel/src/modules/module-artifacts';
 import { buildModule as buildAntigravity } from '../../chrona-module-antigravity/build';
 import { buildModule as buildCodex } from '../../chrona-module-codex/build';
 
 import storeMeta from '../meta.json';
 
 const workspace = resolve(import.meta.dir, '../..');
+
+type StoreInstance = Awaited<ReturnType<typeof createInitialInstallationInstance>>;
+type StorePage = Parameters<Parameters<typeof test>[2]>[0]['page'];
+const storeRoot = resolve(workspace, 'chrona-module-store');
+const githubToken = 'synthetic-store-github';
+const githubAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${githubToken}`).toString('base64')}`;
+
+function gitAt(directory: string, ...args: string[]) {
+  const result = Bun.spawnSync(['git', '-c', 'user.name=Store test', '-c', 'user.email=store@example.invalid', ...args], { cwd: directory });
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  return result.stdout.toString().trim();
+}
+
+async function initialize(instance: StoreInstance) {
+  const empty = instance.start();
+  await expect.poll(async () => { try { return (await instance.get('/ready')).status; } catch { return 0; } }).toBe(200);
+  expect((await empty.stop()).code).toBe(0);
+}
+
+async function install(instance: StoreInstance, name: string, update = false) {
+  const args = ['install', name, ...(update ? ['--update'] : [])];
+  let receipt = moduleInstallResultSchema.parse(await instance.admin(...args));
+  if (receipt.status === 'pending_approval') {
+    await instance.admin('approve', receipt.approvalId!);
+    receipt = moduleInstallResultSchema.parse(await instance.admin(...args, '--request-key', receipt.requestKey));
+  }
+  expect(receipt.status, JSON.stringify(receipt)).toBe('installed');
+  return receipt.moduleId!;
+}
+
+async function startBrowser(instance: StoreInstance, web: string, page: StorePage) {
+  const webData = join(instance.dataDir, 'platform/data', web);
+  const token = randomBytes(32).toString('base64url');
+  await Bun.write(join(webData, 'web-host.json'), JSON.stringify({ publicUrl: instance.origin, requireSetupLink: true }));
+  await Bun.write(join(webData, 'web-setup.json'), JSON.stringify({ digest: createHash('sha256').update(token).digest('hex'), expiresAt: Date.now() + 60_000 }));
+
+  const server = instance.start();
+  await expect.poll(async () => { try { return (await instance.get('/api/web/auth/status')).status; } catch { return 0; } }).toBe(200);
+  await page.goto(`${instance.origin}/#setup=${token}`);
+  await page.getByLabel('New password', { exact: true }).fill('synthetic-store-password');
+  await page.getByLabel('Confirm new password', { exact: true }).fill('synthetic-store-password');
+  await page.getByRole('button', { name: 'Set password and sign in' }).click();
+  await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/auth/status`)).json()).toMatchObject({ authenticated: true });
+  return server;
+}
+
+async function pointStoreToGitHub(internal: string, origin: string) {
+  const githubModule = join(internal, 'src/github.ts');
+  await Bun.write(githubModule, (await Bun.file(githubModule).text()).replace('https://api.github.com', origin));
+}
+
+test('[STORE-006] [STORE-007] [DEVICE-005] [DEVICE-006] migrates the official Device Access release and follows the next fast-forward', async ({ page }, info) => {
+  const evidence = process.env.CHRONA_TEST_DEVICE_ACCESS_RELEASE;
+  test.skip(!evidence || process.platform !== 'linux' || process.arch !== 'x64', 'Requires the isolated Device Access release evidence');
+  test.setTimeout(150_000);
+  const fixture = resolve(evidence!);
+  const old = 'e685e8fd5c6833d8f112a0c72e501b3db9f15e35';
+  const rewritten = '34561a33d2aedf0d95663a8e16c494df951a58e4';
+  const github = 'https://github.com/chrona-core/chrona-module-device-access';
+  const device = join(fixture, 'device-release');
+  const asset = join(device, 'dist/chrona-tsnet-linux-x64');
+  const replacement = join(fixture, 'device-access-history/after-clone');
+  const instance = await createInitialInstallationInstance('chrona-device-migrate-', 1);
+  let server: ReturnType<typeof instance.start> | undefined;
+  try {
+    const clean = join(instance.root, 'official');
+    gitAt(instance.root, 'clone', '--no-local', replacement, clean);
+    expect(gitAt(clean, 'rev-parse', 'HEAD')).toBe(rewritten);
+    const descriptor = await Bun.file(join(device, 'chrona-material.json')).json();
+    for (const path of ['chrona-material.json', 'dist/page.js', ...descriptor.source]) {
+      await mkdir(join(clean, path, '..'), { recursive: true });
+      await cp(join(device, path), join(clean, path));
+    }
+    gitAt(clean, 'add', '.');
+    gitAt(clean, 'commit', '-m', 'Device Access release', '-m', await Bun.file(join(device, 'CHANGELOG.md')).text());
+    const corrupt = gitAt(clean, 'rev-parse', 'HEAD');
+    gitAt(clean, 'commit', '--allow-empty', '-m', 'Device Access verified release');
+    const migrated = gitAt(clean, 'rev-parse', 'HEAD');
+    const git = Bun.which('git')!;
+    await instance.prepareReleases({ store: join(fixture, 'store'), web: join(fixture, 'web') });
+    const bin = join(instance.root, 'bin');
+    const oldRepo = join(fixture, 'device-access-history/before-clone');
+    const useNew = join(instance.root, 'use-new');
+    await Bun.write(join(bin, 'git'), `#!/bin/sh
+source=${JSON.stringify(oldRepo)}
+if [ -f ${JSON.stringify(useNew)} ]; then source=${JSON.stringify(clean)}; fi
+case " $* " in
+  *" fetch "*|*" ls-remote "*) exec ${JSON.stringify(git)} -c protocol.https.allow=never -c "url.file://$source.insteadOf=${github}" "$@" ;;
+  *) exec ${JSON.stringify(git)} -c protocol.https.allow=never "$@" ;;
+esac
+`);
+    await chmod(join(bin, 'git'), 0o700);
+    const preload = join(instance.root, 'release-attachment.ts');
+    await Bun.write(preload, `
+const commit = process.env.CHRONA_BUILD_SOURCE_COMMIT;
+if (Bun.which('go')) throw Error('Go should be absent during Device Access installation');
+globalThis.fetch = async url => {
+  if (String(url) !== ${JSON.stringify(`${github}/releases/download/device-access-`)} + commit + '/chrona-tsnet-linux-x64') throw Error('Unexpected attachment URL');
+  return new Response(commit === ${JSON.stringify(corrupt)} ? 'wrong bytes' : Bun.file(${JSON.stringify(asset)}));
+};
+`);
+    const bun = join(bin, 'bun');
+    const deps = await Bun.file(bun).text();
+    await Bun.write(bun, `#!/bin/sh
+case "$1" in
+  install-release.ts) exec ${JSON.stringify(process.execPath)} --preload ${JSON.stringify(preload)} "$@" ;;
+  install)
+    if [ -f install-release.ts ] || grep -q '"name"[[:space:]]*:[[:space:]]*"device-access"' module.json 2>/dev/null; then
+      mkdir -p node_modules/@types
+      ln -s ${JSON.stringify(join(device, 'node_modules/@types/react'))} node_modules/@types/react
+      exit $?
+    fi ;;
+esac
+${deps.split('\n').slice(1).join('\n')}`);
+    await chmod(bun, 0o700);
+    await initialize(instance);
+    const web = await install(instance, 'web');
+    const store = await install(instance, 'store');
+    server = await startBrowser(instance, web, page);
+    const call = async (target: string, args: object = {}, context?: { module: string; id: string; revision: string }) =>
+      page.request.post(`${instance.origin}/api/web/call`, { data: { target, args, ...(context ? { page: context } : {}) } });
+    const request = async (target: string, args: object = {}, context?: { module: string; id: string; revision: string }) => {
+      const response = await call(target, args, context);
+      expect(response.ok(), await response.text()).toBe(true);
+      return response.json();
+    };
+    const name = 'device-access';
+    const appPage = async (module: string) => (await page.request.get(`${instance.origin}/api/web/pages/${module}/main`)).json();
+    const storePage = async () => ({ module: 'store', id: 'main', revision: (await appPage('store')).revision });
+    const approval = async (moduleId?: string) => {
+      let id: string | undefined;
+      await expect.poll(async () => {
+        const approvals = await (await page.request.get(`${instance.origin}/api/web/approvals`)).json();
+        id = approvals.find((row: { moduleId?: string }) => !moduleId || row.moduleId === moduleId)?.id;
+        return id;
+      }, { timeout: 25_000 }).toBeTruthy();
+      const reply = await page.request.post(`${instance.origin}/api/web/approvals/${id}/resolve`, { data: { decision: 'approve' } });
+      expect(reply.ok(), await reply.text()).toBe(true);
+    };
+    await request('store.install', { name, commit: old }, await storePage());
+    await approval();
+    await expect.poll(async () => (await appPage(name)).moduleId, { timeout: 25_000 }).toBeTruthy();
+    const original = await appPage(name);
+    const moduleId = original.moduleId as string;
+    const repository = join(instance.dataDir, 'platform/repos', moduleId);
+    const nodeState = join(instance.dataDir, 'platform/data', moduleId, 'tsnet');
+    await mkdir(nodeState, { recursive: true });
+    await Bun.write(join(nodeState, 'dns-name'), 'fixture-device.fixture-tailnet.ts.net');
+    await Bun.write(join(nodeState, 'tailscaled.state'), 'synthetic persistent device identity');
+    const check = async () => request('store.check-update', { name }, await storePage());
+    const update = async (commit: string, activeHash: string) => call('store.update', { name, commit, moduleId, activeHash }, await storePage());
+    await Bun.write(useNew, 'new');
+    expect((await check()).update).toBe('modified');
+    expect((await update(migrated, original.hash)).ok()).toBe(false);
+
+    const changePin = async (commit: string) => {
+      const previous = await server!.stop();
+      expect(previous.code).toBe(0);
+      server = undefined;
+      const local = join(instance.root, 'external/store/catalog.json');
+      const catalog = await Bun.file(local).json();
+      Object.assign(catalog.applications[name], { commit, historyMigration: { from: old, to: rewritten } });
+      await Bun.write(local, JSON.stringify(catalog));
+      expect(await install(instance, 'store', true)).toBe(store);
+      server = instance.start();
+      await expect.poll(async () => { try { return (await instance.get('/ready')).status; } catch { return 0; } }).toBe(200);
+      await expect.poll(async () => (await appPage('store')).revision).toBeTruthy();
+      const active = await appPage('store');
+      const material = await Bun.file(join(instance.dataDir, 'platform/store', active.hash, 'catalog.json')).json();
+      expect(material.applications[name]).toMatchObject({ commit, historyMigration: { from: old, to: rewritten } });
+      return previous;
+    };
+    await changePin(corrupt);
+    await Bun.write(join(repository, 'local-note.txt'), 'local change');
+    expect((await check()).update).toBe('modified');
+    expect((await update(corrupt, original.hash)).ok()).toBe(false);
+    await rm(join(repository, 'local-note.txt'));
+    gitAt(repository, 'switch', '--quiet', '-c', 'owner-work');
+    gitAt(repository, 'commit', '--allow-empty', '-m', 'Local work');
+    expect((await check()).update).toBe('modified');
+    gitAt(repository, 'switch', '--quiet', 'main');
+    gitAt(repository, 'remote', 'set-url', 'upstream', 'https://github.com/fixture/other-device-access');
+    expect((await check()).update).toBe('modified');
+    gitAt(repository, 'remote', 'set-url', 'upstream', github);
+    expect(gitAt(repository, 'status', '--porcelain')).toBe('');
+    expect(await check()).toMatchObject({ update: 'available', latestCommit: corrupt, workspace: { upstreamConfigured: true, sourceCommit: old } });
+    const declined = await update(corrupt, original.hash);
+    expect(declined.ok(), await declined.text()).toBe(true);
+    const catalogState = async () => (await request('store.catalog', {}, await storePage())).items.find((row: { name: string }) => row.name === name);
+    await expect.poll(async () => (await catalogState()).submission?.state, { timeout: 25_000 }).toBe('rejected');
+    expect((await appPage(name)).hash).toBe(original.hash);
+    expect(gitAt(repository, 'rev-parse', 'HEAD')).toBe(old);
+    expect(await Bun.file(join(nodeState, 'tailscaled.state')).text()).toBe('synthetic persistent device identity');
+
+    const rejected = await changePin(migrated);
+    expect(rejected.stderr).toContain(`Device Access release attachment SHA-256 mismatch for ${corrupt}`);
+    expect(await check()).toMatchObject({ update: 'available', latestCommit: migrated });
+    await page.goto(`${instance.origin}/p/store/main`);
+    await page.getByRole('button', { name: 'Update Device Access', exact: true }).click();
+    const review = page.getByRole('alertdialog', { name: 'Update Device Access?' });
+    await expect(review.getByText(/in-memory mode selection/)).toBeVisible();
+    await review.getByRole('button', { name: 'Request update' }).click();
+    await approval(moduleId);
+    await expect.poll(async () => {
+      const { hash } = await appPage(name);
+      return Boolean(hash && hash !== original.hash);
+    }).toBe(true);
+    const first = await appPage(name);
+    expect(first.moduleId).toBe(moduleId);
+    expect(gitAt(repository, 'rev-parse', 'HEAD')).toBe(old);
+    expect(await Bun.file(join(nodeState, 'dns-name')).text()).toBe('fixture-device.fixture-tailnet.ts.net');
+    expect(await Bun.file(join(nodeState, 'tailscaled.state')).text()).toBe('synthetic persistent device identity');
+    expect(await check()).toMatchObject({ update: 'current', latestCommit: migrated, workspace: { sourceCommit: migrated } });
+    gitAt(clean, 'commit', '--allow-empty', '-m', 'Next ordinary Device Access release');
+    const next = gitAt(clean, 'rev-parse', 'HEAD');
+    expect(await check()).toMatchObject({ update: 'available', latestCommit: next });
+    const submitted = await update(next, first.hash);
+    expect(submitted.ok(), await submitted.text()).toBe(true);
+    await approval(moduleId);
+    await expect.poll(async () => {
+      const { hash } = await appPage(name);
+      return Boolean(hash && hash !== first.hash);
+    }).toBe(true);
+    expect(await check()).toMatchObject({ update: 'current', latestCommit: next, workspace: { sourceCommit: next } });
+    expect(gitAt(repository, 'rev-parse', 'HEAD')).toBe(old);
+
+    const status = async () => request('device-access.status', {}, { module: name, id: 'main', revision: (await appPage(name)).revision });
+    expect(await status()).toMatchObject({ mode: 'funnel', cloudflareConfigured: false });
+    await page.goto(`${instance.origin}/p/device-access/main`);
+    await page.getByRole('button', { name: /Cloudflare Tunnel/ }).click();
+    await expect.poll(async () => (await status()).mode).toBe('cloudflare');
+    for (const language of ['zh-CN', 'en']) {
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate(({ language, theme }) => {
+          localStorage.setItem('chrona.web.language', language);
+          localStorage.setItem('chrona.theme', theme);
+        }, { language, theme });
+        for (const viewport of viewports) {
+          await page.setViewportSize(viewport);
+          await page.reload();
+          await expect(page.locator('html')).toHaveAttribute('lang', language);
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          await expect(page.getByRole('button', { name: language === 'zh-CN' ? '开启 Cloudflare Access' : 'Enable Cloudflare Access' })).toBeVisible();
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+        }
+      }
+    }
+    await page.setViewportSize(viewports[0]);
+    const port = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const accessPort = String(port.port);
+    port.stop(true);
+    const input = { hostname: 'fixture-cloudflare.localhost', team: 'fixture-team.cloudflareaccess.com', audience: 'a'.repeat(64), port: accessPort };
+    await page.getByLabel('Public hostname').fill(input.hostname);
+    await page.getByLabel('Access team domain').fill(input.team);
+    await page.getByLabel('Access application AUD').fill(input.audience);
+    await page.getByLabel('Loopback port').fill(input.port);
+    const credential = join(instance.dataDir, 'secrets/device_access.json');
+    const held = `${credential}.fixture`;
+    await rename(credential, held);
+    await mkdir(credential);
+    await page.getByRole('button', { name: 'Enable Cloudflare Access' }).click();
+    await expect(page.getByText('Could not save Device Access settings. Try again.', { exact: false })).toBeVisible();
+    expect(await Bun.file(held).json()).toEqual({ mode: 'cloudflare' });
+    await rm(credential, { recursive: true });
+    await rename(held, credential);
+    await page.getByRole('button', { name: 'Enable Cloudflare Access' }).click();
+    const listener = `http://127.0.0.1:${accessPort}`;
+    await expect.poll(async () => { try { return (await fetch(listener)).status; } catch { return 0; } }).toBe(403);
+    const { hostname, ...fields } = input;
+    expect(await Bun.file(credential).json()).toEqual({ ...fields, origin: `https://${hostname}`, mode: 'cloudflare' });
+    const stop = await server!.stop();
+    expect(stop.code).toBe(0);
+    server = instance.start();
+    await expect.poll(async () => { try { return (await instance.get('/ready')).status; } catch { return 0; } }).toBe(200);
+    await page.goto(`${instance.origin}/p/device-access/main`);
+    expect(await status()).toMatchObject({ mode: 'cloudflare', cloudflareConfigured: true });
+    await page.getByRole('button', { name: 'Enable Cloudflare Access' }).click();
+    await expect.poll(async () => { try { return (await fetch(listener)).status; } catch { return 0; } }).toBe(403);
+    const view = await status();
+    const devicePage = { module: name, id: 'main', revision: (await appPage(name)).revision };
+    await request('device-access.configure', { action: 'disable' }, devicePage);
+    await expect.poll(async () => (await status()).active ?? false).toBe(false);
+    await chmod(credential, 0o644);
+    await page.reload();
+    await expect(page.getByText(/Could not read the saved Device Access configuration/)).toBeVisible();
+    await chmod(credential, 0o600);
+    await page.getByRole('button', { name: 'Check again' }).click();
+    await page.getByRole('button', { name: /Tailscale Funnel/ }).click();
+    await expect.poll(async () => (await status()).mode).toBe('funnel');
+    await page.getByRole('button', { name: /Cloudflare Tunnel/ }).click();
+    await expect.poll(async () => (await status()).mode).toBe('cloudflare');
+    expect((await status()).cloudflareConfigured).toBe(true);
+    const exported = await request('store.export', { name, moduleId, activeHash: (await appPage(name)).hash }, await storePage());
+    const database = join(instance.dataDir, 'chrona.db');
+    const material = await Bun.file(join(exported.path, 'chrona-material.json')).json() as {
+      source: string[]; artifacts: { path: string }[];
+    };
+    const checkedFiles = [database, `${database}-wal`, ...['chrona-material.json', ...material.source,
+      ...material.artifacts.map(({ path }) => path)].map(path => join(exported.path, path))];
+    const values = [input.hostname, input.team, input.audience];
+    for (const path of checkedFiles) {
+      if (path === `${database}-wal` && !await Bun.file(path).exists()) continue;
+      const bytes = await readFile(path);
+      for (const value of values) expect(bytes.includes(value), path).toBe(false);
+    }
+    const afterRestart = await server!.stop();
+    server = undefined;
+    expect(afterRestart.code).toBe(0);
+    for (const value of values) {
+      expect(JSON.stringify(view)).not.toContain(value);
+      expect(stop.stdout + stop.stderr + afterRestart.stdout + afterRestart.stderr).not.toContain(value);
+    }
+  } catch (error) {
+    if (server) {
+      const stopped = await server.stop();
+      await info.attach('migration-server.log', { body: stopped.stderr, contentType: 'text/plain' });
+    }
+    throw error;
+  } finally { await instance.dispose(); }
+});
 
 test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [STORE-018] [STORE-019] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
@@ -42,23 +363,27 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     await Bun.write(join(local, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
     await Bun.write(join(local, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
       build: { commands: [], toolchain: 'Bun', target: 'bun' } }));
-    await instance.prepareReleases({ store: resolve(workspace, 'chrona-module-store'), author: resolve(workspace, 'chrona-module-author'), 'local-app': local });
-    const internal = join(instance.root, 'external/store');
-    const catalog = await Bun.file(join(internal, 'catalog.json')).json();
-    Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
     const providers = await Promise.all(Object.entries({ codex: buildCodex, antigravity: buildAntigravity }).map(async ([name, build]) => {
       const directory = join(instance.root, `${name}-git-source`);
       const material = await build(directory);
-      expect(material.build.commands).toEqual([]);
+      expect(material.build.commands).toEqual(['bun run build --release']);
       gitAt(directory, 'init', '--template=', '--initial-branch=main');
       gitAt(directory, 'add', '.');
-      gitAt(directory, 'commit', '-m', `Prebuilt ${name} fixture`);
+      gitAt(directory, 'commit', '-m', `Release ${name} fixture`);
+      const commit = gitAt(directory, 'rev-parse', 'HEAD');
       const repository = `https://github.com/chrona-core/chrona-module-${name}`;
       const { schema, ...display } = await Bun.file(join(directory, 'meta.json')).json();
-      catalog.applications[name] = { ...display, repository, requires: [], commit: gitAt(directory, 'rev-parse', 'HEAD'),
-        ...(name === 'antigravity' ? { private: true } : {}) };
-      return { name, repository, directory };
+      await symlink(join(workspace, `chrona-module-${name}`, 'node_modules'), join(directory, 'node_modules'), 'dir');
+      return { name, repository, directory, commit, display, artifacts: material.artifacts };
     }));
+    await instance.prepareReleases({ store: storeRoot, author: resolve(workspace, 'chrona-module-author'), 'local-app': local }, undefined, undefined,
+      Object.fromEntries(providers.map(({ name, directory }) => [name, directory])));
+    const internal = join(instance.root, 'external/store');
+    const catalog = await Bun.file(join(internal, 'catalog.json')).json();
+    Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
+    for (const { name, display, repository, commit } of providers) {
+      catalog.applications[name] = { ...display, repository, requires: [], commit, ...(name === 'antigravity' ? { private: true } : {}) };
+    }
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
     catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
       unavailable: 'Fixture release is unavailable.', unavailableEn: 'Fixture release is unavailable.' };
@@ -210,6 +535,19 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
       await page.getByRole('button', { name: 'Approve', exact: true }).click();
       await goToStore();
       await expect(row.getByText('Installed', { exact: true })).toBeVisible({ timeout: 15_000 });
+      const provider = providers.find(item => item.name === title.toLowerCase())!;
+      const db = new Database(join(instance.dataDir, 'chrona.db'), { readonly: true });
+      try {
+        const version = db.query<{ activeHash: string; report: string }, [string]>(`SELECT m.activeHash, v.report
+          FROM Module m JOIN ModuleVersion v ON v.moduleId = m.id AND v.hash = m.activeHash WHERE m.name = ?`).get(provider.name)!;
+        const { git } = JSON.parse(version.report);
+        expect(git).toMatchObject({ commit: provider.commit, runtimeDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+        const material = await snapshotModuleMaterial(join(instance.dataDir, 'platform'), `store/${version.activeHash}`, { verifyTree: true });
+        const record = moduleMaterialRecord(material)!;
+        expect(record.build.commands).toEqual(['bun run build --release']);
+        expect(record.artifacts).toEqual(provider.artifacts);
+        expect(moduleMaterialDigest(material)).toBe(git.runtimeDigest);
+      } finally { db.close(); }
     }
     await page.getByRole('button', { name: 'Install from Git URL', exact: true }).click();
     const gitDialog = page.getByRole('dialog', { name: 'Install from Git URL' });
@@ -532,8 +870,9 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
         });
         try {
           await page.goto(url);
-          await expect(filesRow).toBeVisible();
-          const openFiles = filesRow.getByRole('button', { name: 'Open', exact: true });
+          const filesEntry = url === appsUrl ? card('Documents') : filesRow;
+          await expect(filesEntry).toBeVisible();
+          const openFiles = filesEntry.getByRole('button', { name: 'Open', exact: true });
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByText('Updated', { exact: true })).toHaveCount(0);
           const statusReply = page.waitForResponse(response => response.url() === callUrl && isStatusCall(response.request()));
@@ -541,7 +880,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
           const statusResponse = await statusReply;
           expect(statusResponse.ok(), await statusResponse.text()).toBe(true);
           await expect(storeRow.getByText('Updated', { exact: true })).toBeVisible({ timeout: 15_000 });
-          await expect(filesRow.getByText('Status needs verification', { exact: true })).toBeVisible();
+          await expect(filesEntry.getByText('Status needs verification', { exact: true })).toBeVisible();
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByRole('link', { name: 'Review approval' })).toHaveCount(0);
         } finally {

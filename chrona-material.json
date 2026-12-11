@@ -17,7 +17,8 @@
     "src/repository.ts",
     "src/store.css",
     "src/submissions.ts",
-    "src/updates.ts"
+    "src/updates.ts",
+    "tsconfig.json"
   ],
   "artifacts": [
     {

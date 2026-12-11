@@ -3,12 +3,12 @@ import { cp, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
-import { commitId, readCatalog, type Offer, type Release } from './src/catalog';
-import { fetchInstall, inspectRemote, workspaceRemote } from './src/repository';
+import { commitId, readCatalog, type HistoryMigration, type Offer, type Release } from './src/catalog';
+import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
 import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
-import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requests, type Receipt, type Request } from './src/submissions';
+import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requestMigration, requests, type Receipt, type Request } from './src/submissions';
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
 const inFlight = new Set<string>();
@@ -139,6 +139,8 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
   let upstream = { url: release.repository, branch: release.branch ?? 'main' };
   let key = installation.key;
   let request = resumable(installation);
+  let migration: HistoryMigration | undefined;
+  let migrationWorkspace: string | undefined;
   if (update) {
     if (!app || app.id !== update.moduleId || app.activeHash !== update.activeHash || app.status === 'migrating') {
       throw new ModelError('conflict', 'Installed version changed. Refresh the catalog.');
@@ -153,8 +155,12 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       throw new ModelError('conflict', checked.updateError ?? 'Official head or local workspace changed. Check updates again.');
     }
     upstream = checked.workspace.upstream;
+    migration = checked.historyMigration;
+    migrationWorkspace = checked.workspace.repository;
     offer = { ...offer, ...checked };
-    if (request && (request.url !== upstream.url || request.branch !== upstream.branch)) {
+    const priorMigration = request && requestMigration(request.key);
+    if (request && (request.url !== upstream.url || request.branch !== upstream.branch ||
+      priorMigration?.from !== migration?.from || priorMigration?.to !== migration?.to)) {
       throw new ModelError('conflict', 'Official source changed. Check the original update receipt.');
     }
     key = request?.key ?? requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]);
@@ -163,6 +169,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
   const dir = stageName(key);
   const stage = join(chrona.paths.content, dir);
   let settled = false;
+  let submittedToChrona = false;
   try {
     if (!update && (!request || !existsSync(stage))) {
       // A saved request keeps its exact key and staging path even if a fetch must be repeated.
@@ -179,10 +186,17 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       if (local) release = { ...release, commit: localCommit(release.commit) };
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
-    request ??= await beginRequest(release, target, upstream.url, upstream.branch, key);
+    request ??= await beginRequest(release, target, upstream.url, upstream.branch, key, migration);
+    if (migration && migrationWorkspace) {
+      const { dirty, head } = await workspaceState(migrationWorkspace);
+      if (dirty || head !== migration.from || !await ensureUpstream(migrationWorkspace, upstream, false)) {
+        throw new ModelError('conflict', 'Local workspace or its upstream changed. Check updates again.');
+      }
+    }
     const bundled = materialRequest(request);
     const item = { name: release.name, dir, intent: { changes: [bundled ? `Install ${release.name} from host-provided material`
       : `${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } };
+    submittedToChrona = true;
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
       admissionId: request.admissionId, item: bundled ? item : { ...item, commit: release.commit },
     }, { key }));
@@ -190,7 +204,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     const submitted = { key, request, receipt };
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);
   } catch (error) {
-    if (!request) throw error;
+    if (!request || !submittedToChrona) throw error;
     console.error(JSON.stringify({ component: 'store', event: 'submission_reply_failed', app: release.name, error: String(error) }));
     const submitted = await savedSubmission(request);
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);

@@ -138,11 +138,11 @@ export async function fetchUpstream(content: string, repository: string, sourceC
   }
 }
 
-export async function ensureUpstream(repository: string, { url, branch }: Upstream) {
+export async function ensureUpstream(repository: string, { url, branch }: Upstream, configure = true) {
   const expectedFetch = `+refs/heads/${branch}:refs/remotes/upstream/${branch}`;
   const urls = await git(repository, ['remote', 'get-url', '--all', 'upstream'], { allow: 2 });
   const fetches = await git(repository, ['config', '--get-all', 'remote.upstream.fetch'], { allow: 1 });
-  if (urls.code === 2 && fetches.code === 1 && !(await git(repository, ['remote'])).output.split('\n').includes('upstream')) {
+  if (configure && urls.code === 2 && fetches.code === 1 && !(await git(repository, ['remote'])).output.split('\n').includes('upstream')) {
     await git(repository, ['remote', 'add', '-t', branch, 'upstream', url]);
     return true;
   }
