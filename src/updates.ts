@@ -152,6 +152,17 @@ async function inspect(release: Release, app: ActiveApp, workspace: Workspace, l
   return { ...result, update: 'available' };
 }
 
+function saveCheck(app: ActiveApp, result: Check) {
+  db.query('INSERT OR REPLACE INTO git_checks VALUES (?, ?, ?)').run(app.id, app.activeHash, JSON.stringify(result));
+  return result;
+}
+
+export function failedCheck(app: ActiveApp, error: unknown, workspace?: Workspace, source?: Offer['source']) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(JSON.stringify({ component: 'store', event: 'update_check_failed', app: app.name, error: message }));
+  return saveCheck(app, { update: 'check_failed', workspace, source, updateError: message.slice(0, 500) });
+}
+
 export async function checkUpdate(release: Release, app: ActiveApp, source?: Offer['source']): Promise<Check> {
   let result: Check;
   let workspace: Workspace | undefined;
@@ -163,14 +174,13 @@ export async function checkUpdate(release: Release, app: ActiveApp, source?: Off
       result = await inspect(release, app, workspace, latestCommit);
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error(JSON.stringify({ component: 'store', event: 'update_check_failed', app: release.name, error: message }));
-    result = { update: 'check_failed', workspace, updateError: message.slice(0, 500) };
+    return failedCheck(app, error, workspace, checkSource(release, workspace, source));
   }
-  const verifiedOfficial = !release.custom && result.workspace?.origin && result.workspace.upstream.url === release.repository;
-  result = { ...result, source: verifiedOfficial ? 'official' : source };
-  db.query('INSERT OR REPLACE INTO git_checks VALUES (?, ?, ?)').run(app.id, app.activeHash, JSON.stringify(result));
-  return result;
+  return saveCheck(app, { ...result, source: checkSource(release, result.workspace, source) });
+}
+
+function checkSource(release: Release, workspace?: Workspace, source?: Offer['source']) {
+  return !release.custom && workspace?.origin && workspace.upstream.url === release.repository ? 'official' : source;
 }
 
 export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Check> {

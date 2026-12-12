@@ -7,7 +7,7 @@ import { commitId, readCatalog, type HistoryMigration, type Offer, type Release 
 import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
-import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
+import { cachedUpdate, checkUpdate, failedCheck, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
 import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requestMigration, requests, type Receipt, type Request } from './src/submissions';
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
@@ -352,12 +352,26 @@ on('tool', async event => {
     return { result: { approvalId: removal.approvalId } };
   }
   const installedApp = (await listApps()).find(item => item.name === event.args.name);
-  const pinned = catalog.find(item => item.name === event.args.name) ?? (installedApp && await resolveCustom(installedApp,
-    custom.find(item => item.name === installedApp.name), ['check-update', 'update', 'preview-publish', 'publish'].includes(event.id)));
-  if (!pinned) throw new ModelError('not_found', 'Application not found');
-  if (inFlight.has(pinned.name)) throw new ModelError('conflict', 'Another Store action for this app is in progress. Refresh the catalog.');
-  inFlight.add(pinned.name);
+  const official = catalog.find(item => item.name === event.args.name);
+  const name = official?.name ?? installedApp?.name;
+  if (!name) throw new ModelError('not_found', 'Application not found');
+  if (inFlight.has(name)) throw new ModelError('conflict', 'Another Store action for this app is in progress. Refresh the catalog.');
+  inFlight.add(name);
   try {
+    const known = custom.find(item => item.name === name);
+    if (event.id === 'check-update') {
+      if (!installedApp?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');
+      const app = { ...installedApp, activeHash: installedApp.activeHash };
+      let release: Release, source: Offer['source'];
+      try {
+        release = official ?? await resolveCustom(app, known, true);
+        if (release.custom) source = release.repository ? await githubVisibility(release.repository) : 'local';
+      } catch (error) {
+        return { result: failedCheck(app, error) };
+      }
+      return { result: await checkUpdate(release, app, source) };
+    }
+    const pinned = official ?? await resolveCustom(installedApp!, known, ['update', 'preview-publish', 'publish'].includes(event.id));
     if (event.id === 'install' || event.id === 'update') {
       const { commit } = event.args;
       if (typeof commit !== 'string' || !commitId.test(commit) || event.id === 'install' && commit !== pinned.commit) {
@@ -369,10 +383,6 @@ on('tool', async event => {
     const installed = installedApp;
     if (!installed?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');
     const app = { ...installed, activeHash: installed.activeHash };
-    if (event.id === 'check-update') {
-      const source = pinned.custom ? pinned.repository ? await githubVisibility(pinned.repository) : 'local' : undefined;
-      return { result: await checkUpdate(pinned, app, source) };
-    }
     if (event.args.moduleId !== app.id || event.args.activeHash !== app.activeHash) throw new ModelError('conflict', 'Installed version changed. Refresh the catalog.');
     if (event.id === 'preview-publish' || event.id === 'publish') {
       if (!pinned.custom) throw new ModelError('conflict', 'Publish is available for local and custom applications');
@@ -404,6 +414,6 @@ on('tool', async event => {
     if (event.id === 'compare') return { result: { files: await compareActive(pinned, app, String(event.args.commit)) } };
     throw new ModelError('invalid', 'Unknown App Store action');
   } finally {
-    inFlight.delete(pinned.name);
+    inFlight.delete(name);
   }
 });
