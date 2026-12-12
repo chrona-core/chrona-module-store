@@ -39,6 +39,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   workspace?: Workspace;
   source?: 'official' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
   runtimeStatus?: string;
+  retryReceiptId?: string;
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
   update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
   updateError?: string;

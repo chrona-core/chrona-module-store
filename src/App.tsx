@@ -389,13 +389,17 @@ export default defineChronaPage(function AppStore() {
             <ArrowUpCircle size={13} aria-hidden="true" />
             {t('Update', '更新')}
           </Button>
-          : item.status === 'available' && statuses.data?.items.includes(item)
+          : item.status === 'unconfirmed' && !item.activeHash
+            ? <Button size="xs" variant="outline" loading={statuses.isFetching} onClick={() => void refreshCatalog()}>
+              {t('Verify status', '核对状态')}
+            </Button>
+          : (item.status === 'available' || item.retryReceiptId) && statuses.data?.items.includes(item)
             ? <Button size="xs" variant="secondary" className="store-install-btn" loading={busy}
               disabled={install.isPending || item.missing.length > 0 || catalog.isError}
-              aria-label={t(`Install ${title}`, `安装 ${title}`)}
-              onClick={() => install.mutate({ name: item.name, commit: item.commit })}>
+              aria-label={item.retryReceiptId ? t(`Retry installation of ${title}`, `重新安装 ${title}`) : t(`Install ${title}`, `安装 ${title}`)}
+              onClick={() => install.mutate({ name: item.name, commit: item.commit, retryReceiptId: item.retryReceiptId })}>
               {!busy && <Download size={13} aria-hidden="true" />}
-              {t('Install', '安装')}
+              {item.retryReceiptId ? t('Retry installation', '重新安装') : t('Install', '安装')}
             </Button>
             : launcher ? <Button size="xs" variant="primary" nativeButton={false} render={<a href={`/p/${encodeURIComponent(launcher.module)}/${encodeURIComponent(launcher.id)}`} />}>
               {t('Open', '打开')}

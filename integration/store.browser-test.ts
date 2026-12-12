@@ -58,6 +58,113 @@ async function startBrowser(instance: StoreInstance, web: string, page: StorePag
   return server;
 }
 
+test('[STORE-020] recover a failed first install after Store pauses and upgrades', async ({ page }) => {
+  test.setTimeout(90_000);
+  const instance = await createInitialInstallationInstance('chrona-store-retry-', 1);
+  try {
+    const source = join(instance.root, 'files-source');
+    const files = join(workspace, 'chrona-module-files');
+    const material = await Bun.file(join(files, 'chrona-material.json')).json();
+    for (const path of ['chrona-material.json', ...material.source, ...material.artifacts.map((a: { path: string }) => a.path)]) {
+      await mkdir(join(source, path, '..'), { recursive: true });
+      await cp(join(files, path), join(source, path));
+    }
+    gitAt(source, 'init', '--template=', '--initial-branch=main');
+    gitAt(source, 'add', '--force', '.');
+    gitAt(source, 'commit', '-m', 'Pinned Files');
+    const commit = gitAt(source, 'rev-parse', 'HEAD');
+    await symlink(join(files, 'node_modules'), join(source, 'node_modules'), 'dir');
+    await instance.prepareReleases({ store: storeRoot }, undefined, undefined, { files: source });
+    const internal = join(instance.root, 'external/store');
+    const catalog = await Bun.file(join(internal, 'catalog.json')).json();
+    const entry = { ...catalog.applications.files, commit, unavailable: undefined, unavailableEn: undefined };
+    await Bun.write(join(internal, 'catalog.json'), JSON.stringify({ schema: 1, applications: { files: entry } }));
+    const git = join(instance.root, 'bin/git');
+    await Bun.write(git, `#!/bin/sh
+exec "${Bun.which('git')}" -c protocol.https.allow=never -c "url.file://${source}.insteadOf=${entry.repository}" "$@"
+`);
+    await chmod(git, 0o700);
+    await initialize(instance);
+    const web = await install(instance, 'web');
+    const store = await install(instance, 'store');
+    const server = await startBrowser(instance, web, page);
+    const url = instance.origin + '/apps?tab=store/main';
+    const api = instance.origin + '/api/web';
+    const post = (path: string, data = {}) => page.request.post(api + path, { data });
+    const approve = (id: string) => post('/approvals/' + id + '/resolve', { decision: 'approve' });
+    using db = new Database(join(instance.dataDir, 'chrona.db'), { readonly: true });
+    const receipts = () => db.query<{ id: string; state: string; approvalId: string }, []>(
+      'SELECT id, state, approvalId FROM CandidateReceipt ORDER BY rowid').all();
+    const active = (name: string) => db.query<{ activeHash: string | null }, [string]>('SELECT activeHash FROM Module WHERE name=?').get(name)?.activeHash;
+    const previous = active('store');
+    await page.goto(url);
+    await page.getByRole('button', { name: 'Install Files', exact: true }).click();
+    await expect.poll(() => receipts()[0]?.state, { timeout: 20_000 }).toBe('pending_approval');
+    const first = receipts()[0]!;
+    expect((await post('/modules/' + store + '/disable')).ok()).toBe(true);
+    await approve(first.approvalId);
+    await expect.poll(() => receipts()[0]?.state, { timeout: 15_000 }).toBe('rejected');
+    expect(db.query('SELECT status FROM Approval WHERE id=?').get(first.approvalId)).toEqual({ status: 'approved' });
+    expect(active('files')).toBeNull();
+    await page.goto('about:blank');
+    await server.stop();
+    using cache = new Database(join(instance.dataDir, 'platform/data', store, 'official-material.sqlite'));
+    const cached = () => cache.query<{ receiptJson: string }, []>('SELECT receiptJson FROM git_submissions ORDER BY rowid LIMIT 1').get()!.receiptJson;
+    const original = cached();
+    expect(JSON.parse(original).receiptId).toBe(first.id);
+    // Simulate a temporarily unreadable reference. Never resolve the old key as the new Store.
+    cache.query("UPDATE git_submissions SET receiptJson=json_set(receiptJson, '$.receiptId', 'missing')").run();
+    const next = join(instance.root, 'next-store');
+    await cp(internal, next, { recursive: true });
+    await Bun.write(join(next, 'catalog.json'), JSON.stringify({ schema: 1, applications: { files: entry } }, null, 2));
+    await instance.refreshRelease('store', next);
+    await instance.admin('enable', 'store');
+    expect(await install(instance, 'store', true)).toBe(store);
+    expect(active('store')).not.toBe(previous);
+    const upgraded = instance.start();
+    const ready = () => expect.poll(async () => (await instance.get('/api/web/auth/status').catch(() => undefined))?.status).toBe(200);
+    await ready();
+    await page.goto(url);
+    const retry = page.getByRole('button', { name: 'Retry installation of Files' });
+    const verify = page.getByRole('button', { name: 'Verify status' });
+    await expect(verify).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Review approval' })).toHaveCount(0);
+    // The reply may have been lost altogether. The admission and request key still identify it.
+    cache.query('UPDATE git_submissions SET receiptJson=NULL').run();
+    await verify.click();
+    await expect(retry).toBeVisible();
+    expect(JSON.parse(cached())).toMatchObject({ receiptId: first.id, state: 'rejected' });
+    await page.getByRole('region', { name: 'Files', exact: true }).getByRole('button', { name: 'Details' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Kernel admin authority required');
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
+    expect(receipts()).toEqual([{ ...first, state: 'rejected' }]);
+    await retry.click();
+    await expect.poll(() => receipts()[1]?.state, { timeout: 20_000 }).toBe('pending_approval');
+    const second = receipts()[1]!;
+    expect(second.approvalId).not.toBe(first.approvalId);
+    const revision = (await (await page.request.get(api + '/pages/store/main')).json()).revision;
+    const stale = await post('/call', { target: 'store.install', args: { name: 'files', commit, retryReceiptId: first.id },
+      page: { module: 'store', id: 'main', revision } });
+    expect(stale.ok()).toBe(false);
+    expect(receipts()).toHaveLength(2);
+    expect(active('files')).toBeNull();
+    expect((await approve(second.approvalId)).ok()).toBe(true);
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'Files', exact: true }).getByText('Installed', { exact: true })).toBeVisible();
+    expect(active('files')).toBeTruthy();
+    await page.goto('about:blank');
+    await upgraded.stop();
+    instance.start();
+    await ready();
+    const filesPage = await (await page.request.get(api + '/pages/files/main')).json();
+    expect(filesPage.hash).toBe(active('files'));
+    const listing = await post('/call', { target: 'files.list', args: {}, page: { module: 'files', id: 'main', revision: filesPage.revision } });
+    expect(await listing.json()).toMatchObject({ dir: '', entries: [] });
+    expect(receipts()).toEqual([{ ...first, state: 'rejected' }, { ...second, state: 'approved' }]);
+  } finally { await instance.dispose(); }
+});
+
 async function pointStoreToGitHub(internal: string, origin: string) {
   const githubModule = join(internal, 'src/github.ts');
   await Bun.write(githubModule, (await Bun.file(githubModule).text()).replace('https://api.github.com', origin));

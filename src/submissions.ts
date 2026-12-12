@@ -97,12 +97,16 @@ export function rememberReceipt(request: Request, receipt: Receipt) {
 export async function observe(request: Request) {
   const saved = request.receiptJson ? JSON.parse(request.receiptJson) as Receipt : undefined;
   if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError) {
-    return { request, receipt: saved };
+    return { request, receipt: saved?.state === 'rejected' && request.baseline === null ? rememberReceipt(request, saved) : saved };
   }
-  // Routed lookups require the exact Store version that submitted the candidate.
-  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved, stale: true };
+  const historical = request.submitterHash !== chrona.self.hash;
+  if (historical && (request.baseline !== null || !saved?.receiptId && !request.admissionId)) {
+    return { request, receipt: saved, stale: true };
+  }
   const receipt = await existingReceipt(request.key, request.admissionId, saved?.receiptId);
   if (receipt) return { request, receipt: rememberReceipt(request, receipt) };
+  // Invocation status is scoped to the current caller, unlike a fixed receipt.
+  if (historical || saved) return { request, receipt: saved, stale: true };
   const call = await callStatus(request.key);
   if (call?.status === 'failed') {
     const error = call.error ?? 'The Chrona submission failed before a candidate receipt was created.';

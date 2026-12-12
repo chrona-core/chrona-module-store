@@ -41,7 +41,7 @@ async function releases() {
 async function savedSubmission(request: Request): Promise<Submission> {
   const observed = await observe(request);
   const { receipt } = observed;
-  if (receipt?.state === 'rejected' && !receipt.approvalId) {
+  if (receipt?.state === 'rejected' && (request.baseline === null || !receipt.approvalId)) {
     // Only show bounded diagnostics for this exact candidate. A report may have aged out.
     const listing = await chrona.call('modules.list', { name: request.name, detail: true, limit: 1 }).catch(() => undefined);
     const app = listing?.items[0];
@@ -111,6 +111,9 @@ function present(release: Release, apps: App[], submission: Submission = { key: 
   return { name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
     runtimeStatus: app?.status,
     ...(removableModuleId ? { removableModuleId, activeHash: app?.activeHash ?? undefined } : {}),
+    ...(status === 'rejected' && !unavailable && app?.status === 'active' && !app.activeHash && request?.baseline === null &&
+      receipt?.state === 'rejected' && receipt.member.moduleId === app.id && receipt.member.sourceCommit === commit
+      ? { retryReceiptId: receipt.receiptId } : {}),
     submission: submissionDetails(submission, app),
     ...(!stale && receipt?.state === 'pending_approval' && receipt.approvalId ? { approvalId: receipt.approvalId } : {}) };
 }
@@ -132,20 +135,21 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
   return result;
 }
 
-const stageName = (key: string) => `git-${key.slice('store:'.length)}`;
+const retryPrefix = 'store:retry:';
+const stageName = (key: string) => key.startsWith(retryPrefix) ? requestKey([key]).replace('store:', 'git-') : key.replace('store:', 'git-');
 
 type UpdateTarget = { moduleId: string; activeHash: string };
 const installing = new Map<string, Promise<Offer>>();
 
-async function install(pinned: Release, release: Release, update?: UpdateTarget) {
+async function install(pinned: Release, release: Release, update?: UpdateTarget, retryReceiptId?: string) {
   const current = installing.get(release.name);
-  const pending = (current?.catch(() => undefined) ?? Promise.resolve()).then(() => submitRelease(pinned, release, update));
+  const pending = (current?.catch(() => undefined) ?? Promise.resolve()).then(() => submitRelease(pinned, release, update, retryReceiptId));
   installing.set(release.name, pending);
   try { return await pending; }
   finally { if (installing.get(release.name) === pending) installing.delete(release.name); }
 }
 
-async function submitRelease(pinned: Release, release: Release, update?: UpdateTarget) {
+async function submitRelease(pinned: Release, release: Release, update?: UpdateTarget, retryReceiptId?: string) {
   const apps = await listApps();
   const app = apps.find(row => row.name === release.name);
   const installation = await installSubmission(pinned, app);
@@ -178,7 +182,11 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       throw new ModelError('conflict', 'Official source changed. Check the original update receipt.');
     }
     key = request?.key ?? requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]);
+  } else if (retryReceiptId) {
+    if (retryReceiptId !== offer.retryReceiptId) throw new ModelError('conflict', 'Installation changed. Refresh the catalog.');
+    key = retryPrefix + retryReceiptId;
   } else if (offer.status !== 'available') return offer;
+  else if (request?.key.startsWith(retryPrefix)) retryReceiptId = request.key.slice(retryPrefix.length);
   if (offer.missing.length) throw new ModelError('invalid', `Required applications: ${offer.missing.join(', ')}`);
   const dir = stageName(key);
   const stage = join(chrona.paths.content, dir);
@@ -189,7 +197,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       // A saved request keeps its exact key and staging path even if a fetch must be repeated.
       if (!request) await rm(stage, { recursive: true, force: true });
       if (request && materialRequest(request)) throw new Error('The staged local release is missing. Check the original submission.');
-      const local = request ? undefined : await localRelease(release);
+      const local = request || retryReceiptId ? undefined : await localRelease(release);
       if (local) {
         await cp(local, stage, { recursive: true, verbatimSymlinks: true });
       } else {
@@ -209,10 +217,10 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     }
     const bundled = materialRequest(request);
     const item = { name: release.name, dir, intent: { changes: [bundled ? `Install ${release.name} from host-provided material`
-      : `${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } };
+      : `${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update || retryReceiptId ? { requireApproval: true as const } : {}) } };
     submittedToChrona = true;
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
-      admissionId: request.admissionId, item: bundled ? item : { ...item, commit: release.commit },
+      admissionId: request.admissionId, item: bundled ? item : { ...item, commit: release.commit, ...(retryReceiptId ? { retryReceiptId } : {}) },
     }, { key }));
     settled = true;
     const submitted = { key, request, receipt };
@@ -378,7 +386,8 @@ on('tool', async event => {
         throw new ModelError('invalid', 'The selected release changed. Refresh the catalog.');
       }
       const update = event.id === 'update' ? { moduleId: String(event.args.moduleId), activeHash: String(event.args.activeHash) } : undefined;
-      return { result: { item: await install(pinned, { ...pinned, commit }, update) } };
+      return { result: { item: await install(pinned, { ...pinned, commit }, update,
+        !update && typeof event.args.retryReceiptId === 'string' ? event.args.retryReceiptId : undefined) } };
     }
     const installed = installedApp;
     if (!installed?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');
