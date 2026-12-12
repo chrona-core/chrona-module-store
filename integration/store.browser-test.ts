@@ -1,10 +1,13 @@
 import { Database } from 'bun:sqlite';
-import { chmod, cp, mkdir, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, rename, rm, symlink } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { expect, test, viewports } from '../../chrona-module-web/browser-test.fixture';
 import { createInitialInstallationInstance } from '../../chrona-module-web/integration/initial-installation.fixture';
 import { moduleInstallResultSchema } from '../../Chrona/packages/contracts/src/steward/module-lifecycle';
+import { moduleMaterialDigest, moduleMaterialRecord, snapshotModuleMaterial } from '../../Chrona/packages/kernel/src/modules/module-artifacts';
+import { buildModule as buildAntigravity } from '../../chrona-module-antigravity/build';
+import { buildModule as buildCodex } from '../../chrona-module-codex/build';
 
 import storeMeta from '../meta.json';
 
@@ -344,31 +347,43 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
       await mkdir(join(source, path, '..'), { recursive: true });
       await cp(join(files, path), join(source, path));
     }
+    function gitAt(directory: string, ...args: string[]) {
+      const result = Bun.spawnSync(['git', '-c', 'user.name=Store test', '-c', 'user.email=store@example.invalid', ...args], { cwd: directory });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return result.stdout.toString().trim();
+    }
     const git = (...args: string[]) => gitAt(source, ...args);
     git('init', '--template=', '--initial-branch=main');
     git('add', '--force', '.');
     git('commit', '-m', 'Pinned Files fixture');
     const commit = git('rev-parse', 'HEAD');
-    await instance.prepareReleases({ store: storeRoot, author: resolve(workspace, 'chrona-module-author') });
-    const internal = join(instance.root, 'external/store');
-    const catalog = await Bun.file(join(internal, 'catalog.json')).json();
-    Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
-    const [{ buildModule: buildCodex }, { buildModule: buildAntigravity }] = await Promise.all([
-      import('../../chrona-module-codex/build'), import('../../chrona-module-antigravity/build'),
-    ]);
+    const local = join(instance.root, 'local-app');
+    await mkdir(local);
+    await Bun.write(join(local, 'module.json'), JSON.stringify({ name: 'local-app', entry: 'index.ts', keepAlive: true }));
+    await Bun.write(join(local, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
+    await Bun.write(join(local, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
+      build: { commands: [], toolchain: 'Bun', target: 'bun' } }));
     const providers = await Promise.all(Object.entries({ codex: buildCodex, antigravity: buildAntigravity }).map(async ([name, build]) => {
       const directory = join(instance.root, `${name}-git-source`);
       const material = await build(directory);
-      expect(material.build.commands).toEqual([]);
+      expect(material.build.commands).toEqual(['bun run build --release']);
       gitAt(directory, 'init', '--template=', '--initial-branch=main');
       gitAt(directory, 'add', '.');
-      gitAt(directory, 'commit', '-m', `Prebuilt ${name} fixture`);
+      gitAt(directory, 'commit', '-m', `Release ${name} fixture`);
+      const commit = gitAt(directory, 'rev-parse', 'HEAD');
       const repository = `https://github.com/chrona-core/chrona-module-${name}`;
       const { schema, ...display } = await Bun.file(join(directory, 'meta.json')).json();
-      catalog.applications[name] = { ...display, repository, requires: [], commit: gitAt(directory, 'rev-parse', 'HEAD'),
-        ...(name === 'antigravity' ? { private: true } : {}) };
-      return { name, repository, directory };
+      await symlink(join(workspace, `chrona-module-${name}`, 'node_modules'), join(directory, 'node_modules'), 'dir');
+      return { name, repository, directory, commit, display, artifacts: material.artifacts };
     }));
+    await instance.prepareReleases({ store: storeRoot, author: resolve(workspace, 'chrona-module-author'), 'local-app': local }, undefined, undefined,
+      Object.fromEntries(providers.map(({ name, directory }) => [name, directory])));
+    const internal = join(instance.root, 'external/store');
+    const catalog = await Bun.file(join(internal, 'catalog.json')).json();
+    Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
+    for (const { name, display, repository, commit } of providers) {
+      catalog.applications[name] = { ...display, repository, requires: [], commit, ...(name === 'antigravity' ? { private: true } : {}) };
+    }
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
     catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
       unavailable: 'Fixture release is unavailable.', unavailableEn: 'Fixture release is unavailable.' };
@@ -390,11 +405,26 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     gitAt(customSource, 'add', '.');
     gitAt(customSource, 'commit', '-m', 'Custom app approved fixture');
     const customCommit = gitAt(customSource, 'rev-parse', 'HEAD');
-    github = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
-      if (new URL(request.url).pathname === '/repos/fixture/chrona-module-custom-app') return Response.json({ private: false });
-      return new Response(null, { status: 404 });
+    const published = join(instance.root, 'published-git-source');
+    const publishedName = 'chrona-module-local-app';
+    const publishedUrl = `https://github.com/fixture/${publishedName}`;
+    const githubToken = 'synthetic-store-github';
+    const githubAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${githubToken}`).toString('base64')}`;
+    let publicationRequests = 0;
+    github = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
+      const pathname = new URL(request.url).pathname;
+      if (pathname === '/repos/fixture/chrona-module-custom-app') return Response.json({ private: false });
+      if (request.headers.get('authorization') !== `Bearer ${githubToken}`) return new Response(null, { status: 401 });
+      if (pathname === `/repos/fixture/${publishedName}`) return Response.json({ private: true });
+      if (pathname !== '/user/repos' || request.method !== 'POST') return new Response(null, { status: 404 });
+      publicationRequests++;
+      const body = await request.json();
+      if (body.name !== publishedName || body.private !== true) return new Response(null, { status: 422 });
+      gitAt(instance.root, 'init', '--bare', '--template=', '--initial-branch=main', published);
+      return Response.json({ html_url: publishedUrl }, { status: 201 });
     } });
-    await pointStoreToGitHub(internal, github.url.origin);
+    const githubModule = join(internal, 'src/github.ts');
+    await Bun.write(githubModule, (await Bun.file(githubModule).text()).replace('https://api.github.com', github.url.origin));
     await cp(internal, storeSource, { recursive: true });
     for (const directory of [storeSource, webSource]) {
       gitAt(directory, 'init', '--template=', '--initial-branch=main');
@@ -414,19 +444,44 @@ case " $* " in
       *" --config-env=http.${privateRepository}.extraHeader=CHRONA_STORE_AUTHORIZATION "*) ;;
       *) exit 72 ;;
     esac ;;
+  *" remote add -t main origin ${publishedUrl} "*) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || exit 73 ;;
+  *" ${publishedUrl} "*) [ "$CHRONA_STORE_AUTHORIZATION" = '${githubAuthorization}' ] || exit 73 ;;
   *" ${customUrl} "*) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || [ "$CHRONA_STORE_AUTHORIZATION" = '${githubAuthorization}' ] || exit 74 ;;
   *) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || exit 75 ;;
 esac
-exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file://${customSource}.insteadOf=${customUrl}" -c "url.file://${source}.insteadOf=https://github.com/chrona-core/chrona-module-files" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web" "$@"
+exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${publishedUrl}" -c "url.file://${customSource}.insteadOf=${customUrl}" -c "url.file://${source}.insteadOf=https://github.com/chrona-core/chrona-module-files" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web" "$@"
 `);
     await Bun.spawn(['chmod', '+x', join(instance.root, 'bin/git')]).exited;
-    await initialize(instance);
-    const web = await install(instance, 'web');
-    const store = await install(instance, 'store');
-    await install(instance, 'author');
+    const empty = instance.start();
+    await expect.poll(async () => { try { return (await instance.get('/ready')).status; } catch { return 0; } }).toBe(200);
+    expect((await empty.stop()).code).toBe(0);
+    const install = async (name: string, target = instance) => {
+      let receipt = moduleInstallResultSchema.parse(await target.admin('install', name));
+      if (receipt.status === 'pending_approval') {
+        await target.admin('approve', receipt.approvalId!);
+        receipt = moduleInstallResultSchema.parse(await target.admin('install', name, '--request-key', receipt.requestKey));
+      }
+      expect(receipt.status, JSON.stringify(receipt)).toBe('installed');
+      return receipt.moduleId!;
+    };
+    const web = await install('web');
+    const store = await install('store');
+    await install('author');
+    await install('local-app');
     const oldCatalog = join(instance.dataDir, 'platform/data', store, 'catalog.json');
     await Bun.write(oldCatalog, JSON.stringify({ schema: 1, targets: {} }));
-    let server = await startBrowser(instance, web, page);
+    const webData = join(instance.dataDir, 'platform/data', web);
+    const token = randomBytes(32).toString('base64url');
+    await Bun.write(join(webData, 'web-host.json'), JSON.stringify({ publicUrl: instance.origin, requireSetupLink: true }));
+    await Bun.write(join(webData, 'web-setup.json'), JSON.stringify({ digest: createHash('sha256').update(token).digest('hex'), expiresAt: Date.now() + 60_000 }));
+
+    let server = instance.start();
+    await expect.poll(async () => { try { return (await instance.get('/api/web/auth/status')).status; } catch { return 0; } }).toBe(200);
+    await page.goto(`${instance.origin}/#setup=${token}`);
+    await page.getByLabel('New password', { exact: true }).fill('synthetic-store-password');
+    await page.getByLabel('Confirm new password', { exact: true }).fill('synthetic-store-password');
+    await page.getByRole('button', { name: 'Set password and sign in' }).click();
+    await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/auth/status`)).json()).toMatchObject({ authenticated: true });
     const appsUrl = `${instance.origin}/apps`;
     const storeTabUrl = `${appsUrl}?tab=store/main`;
     const standaloneUrl = `${instance.origin}/p/store/main`;
@@ -480,6 +535,19 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
       await page.getByRole('button', { name: 'Approve', exact: true }).click();
       await goToStore();
       await expect(row.getByText('Installed', { exact: true })).toBeVisible({ timeout: 15_000 });
+      const provider = providers.find(item => item.name === title.toLowerCase())!;
+      const db = new Database(join(instance.dataDir, 'chrona.db'), { readonly: true });
+      try {
+        const version = db.query<{ activeHash: string; report: string }, [string]>(`SELECT m.activeHash, v.report
+          FROM Module m JOIN ModuleVersion v ON v.moduleId = m.id AND v.hash = m.activeHash WHERE m.name = ?`).get(provider.name)!;
+        const { git } = JSON.parse(version.report);
+        expect(git).toMatchObject({ commit: provider.commit, runtimeDigest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+        const material = await snapshotModuleMaterial(join(instance.dataDir, 'platform'), `store/${version.activeHash}`, { verifyTree: true });
+        const record = moduleMaterialRecord(material)!;
+        expect(record.build.commands).toEqual(['bun run build --release']);
+        expect(record.artifacts).toEqual(provider.artifacts);
+        expect(moduleMaterialDigest(material)).toBe(git.runtimeDigest);
+      } finally { db.close(); }
     }
     await page.getByRole('button', { name: 'Install from Git URL', exact: true }).click();
     const gitDialog = page.getByRole('dialog', { name: 'Install from Git URL' });
@@ -493,8 +561,10 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     await page.getByRole('button', { name: 'Approve', exact: true }).click();
     await page.goto(appsUrl);
     const library = page.getByRole('tabpanel', { name: 'My apps' });
+    const localCard = library.getByRole('region', { name: 'local-app' });
     await expect(library.getByRole('region', { name: 'custom-app' })).toBeVisible();
     await library.getByRole('button', { name: 'Check updates', exact: true }).click();
+    await expect(localCard.getByText('Local only')).toBeVisible({ timeout: 30_000 });
     const customCard = library.getByRole('region', { name: 'custom-app' });
     await expect(customCard.getByText('GitHub · Public')).toBeVisible();
     await Bun.write(join(customSource, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: { updated: true } }));\n');
@@ -527,6 +597,13 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     await expect(pushDialog.getByRole('link', { name: 'Open GitHub repository' })).toHaveAttribute('href', customUrl);
     expect(gitAt(customSource, 'rev-parse', 'refs/heads/fixture')).toBe(updatedCustomCommit);
     await pushDialog.getByRole('button', { name: 'Cancel' }).click();
+    await localCard.getByRole('button', { name: 'Publish to GitHub' }).click();
+    const publishDialog = page.getByRole('dialog', { name: 'Publish to GitHub' });
+    await expect(publishDialog.getByText('index.ts', { exact: false })).toBeVisible();
+    await publishDialog.getByRole('button', { name: 'Create private repository and publish' }).click();
+    await expect(publishDialog.getByRole('link', { name: 'Open GitHub repository' })).toHaveAttribute('href', publishedUrl, { timeout: 20_000 });
+    expect(publicationRequests).toBe(1);
+    expect(gitAt(published, 'show', 'refs/heads/main:module.json')).toContain('local-app');
     await goToStore();
     await expect(card(catalog.applications.files.title).locator('svg.lucide-folder-open')).toBeVisible();
     const unavailable = card('Unavailable fixture');
@@ -569,9 +646,53 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(storeMeta.title);
     await expect(page.getByRole('button', { name: 'Check updates', exact: true })).toBeVisible();
 
+    for (const language of ['en', 'zh-CN']) {
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate(({ language, theme }) => {
+          localStorage.setItem('chrona.web.language', language);
+          localStorage.setItem('chrona.theme', theme);
+        }, { language, theme });
+        for (const viewport of viewports) {
+          await page.setViewportSize(viewport);
+          await page.goto(appsUrl);
+          await expect(page.locator('html')).toHaveAttribute('lang', language);
+          await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          const zh = language === 'zh-CN';
+          const tab = page.getByRole('tab', { name: zh ? storeMeta.titleZh : storeMeta.title, exact: true });
+          const filesCard = page.locator('section.store-card a[href="/p/files/main"]');
+          const filesTitle = filesRegistration.localizations?.[language]?.title ?? filesRegistration.title;
+          await expect(filesCard).toBeVisible();
+          await expect(card(filesTitle).locator(`svg.lucide-${filesRegistration.icon}`)).toBeVisible();
+          await expect(storeCard).toHaveCount(0);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+          if (viewport.width === 390 && zh && theme === 'dark') {
+            await page.screenshot({ path: info.outputPath('apps-390-dark-zh.png') });
+          }
+          await tab.click();
+          await expect(tab).toHaveAttribute('aria-selected', 'true');
+          await expect(page.getByRole('heading', { level: 1 })).toHaveText(zh ? '应用' : 'Apps');
+          await expect(page.getByRole('button', { name: zh ? '检查更新' : 'Check updates', exact: true })).toBeVisible();
+          const panel = page.getByRole('tabpanel', { name: zh ? storeMeta.titleZh : storeMeta.title });
+          await expect(panel.getByRole('searchbox', { name: zh ? '搜索应用' : 'Search apps' })).toBeVisible();
+          const cards = panel.locator('.chrona-page-grid > section');
+          await expect(cards).toHaveCount(Object.keys(catalog.applications).length + 1);
+          const [first, second] = await cards.evaluateAll(elements => elements.slice(0, 2).map(element => element.getBoundingClientRect().toJSON()));
+          if (viewport.width === 390) {
+            expect(second.x).toBe(first.x);
+            expect(second.y).toBeGreaterThan(first.y);
+          } else {
+            expect(second.y).toBe(first.y);
+            expect(second.x).toBeGreaterThan(first.x);
+          }
+          expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+          if ((theme === 'dark' && language === 'zh-CN') || (theme === 'light' && language === 'en')) {
+            await page.screenshot({ path: info.outputPath(`store-${viewport.width}-${theme}-${language}.png`) });
+          }
+        }
+      }
+    }
+    await page.evaluate(() => localStorage.setItem('chrona.web.language', 'en'));
     await goToStore();
-    await expect(page.getByRole('tabpanel', { name: storeMeta.title }).locator('.chrona-page-grid > section')).toHaveCount(Object.keys(catalog.applications).length + 1);
-    await page.setViewportSize(viewports[2]);
     const uninstall = async () => {
       await card('Files').getByRole('button', { name: 'More actions for Files' }).click();
       await page.getByRole('menuitem', { name: 'Uninstall', exact: true }).click();
@@ -622,7 +743,6 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     gitAt(webSource, 'add', 'module.json');
     gitAt(webSource, 'commit', '-m', 'Publish the exact installed Web material');
     const webCommit = gitAt(webSource, 'rev-parse', 'HEAD');
-    await expect(check).toBeEnabled();
     const webCheck = page.waitForResponse(response => response.url().endsWith('/api/web/call') &&
       response.request().postDataJSON().target === 'store.check-update' && response.request().postDataJSON().args.name === 'web');
     await check.click();
@@ -750,8 +870,9 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
         });
         try {
           await page.goto(url);
-          await expect(filesRow).toBeVisible();
-          const openFiles = filesRow.getByRole('button', { name: 'Open', exact: true });
+          const filesEntry = url === appsUrl ? card('Documents') : filesRow;
+          await expect(filesEntry).toBeVisible();
+          const openFiles = filesEntry.getByRole('button', { name: 'Open', exact: true });
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByText('Updated', { exact: true })).toHaveCount(0);
           const statusReply = page.waitForResponse(response => response.url() === callUrl && isStatusCall(response.request()));
@@ -759,7 +880,7 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
           const statusResponse = await statusReply;
           expect(statusResponse.ok(), await statusResponse.text()).toBe(true);
           await expect(storeRow.getByText('Updated', { exact: true })).toBeVisible({ timeout: 15_000 });
-          await expect(filesRow.getByText('Status needs verification', { exact: true })).toBeVisible();
+          await expect(filesEntry.getByText('Status needs verification', { exact: true })).toBeVisible();
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByRole('link', { name: 'Review approval' })).toHaveCount(0);
         } finally {
@@ -831,28 +952,10 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     expect(authorReply.ok(), await authorReply.text()).toBe(true);
     const authorReceipt = await authorReply.json();
     expect(authorReceipt.member).toMatchObject({ sourceCommit: authorCommit, expectedActiveHash: pendingReceipt.member.hash });
-    let pageBinding: { status: number; hash?: string; revision?: string } | undefined;
-    const pollStartedAt = performance.now();
-    try {
-      await expect.poll(async () => {
-        const response = await page.request.get(`${instance.origin}/api/web/pages/store/main`);
-        pageBinding = { status: response.status() };
-        if (response.ok()) {
-          const { hash, revision } = await response.json();
-          Object.assign(pageBinding, { hash, revision });
-        }
-        return pageBinding.hash;
-      }, { timeout: 25_000 }).toBe(authorReceipt.member.hash);
-    } catch (error) {
-      using db = new Database(join(instance.dataDir, 'chrona.db'), { readonly: true });
-      const hash = authorReceipt.member.hash;
-      const active = db.query('SELECT activeHash, status FROM Module WHERE id = ?').get(store);
-      const candidate = db.query("SELECT status, json_extract(report, '$.errors') AS errors FROM ModuleVersion WHERE moduleId = ? AND hash = ?").get(store, hash);
-      const receipt = db.query('SELECT state, approvalId FROM CandidateReceipt WHERE id = ?').get(authorReceipt.receiptId);
-      const approval = db.query("SELECT status FROM Approval WHERE moduleId = ? AND action = 'activate_module' AND json_extract(payload, '$.hash') = ?").get(store, hash);
-      console.error('Store Author activation evidence', JSON.stringify({ pollElapsedMs: Math.round(performance.now() - pollStartedAt), submitted: { state: authorReceipt.state, hash }, active, candidate, receipt, approval, pageBinding }));
-      throw error;
-    }
+    await expect.poll(async () => {
+      const response = await page.request.get(`${instance.origin}/api/web/pages/store/main`);
+      return response.ok() && (await response.json()).hash;
+    }, { timeout: 25_000 }).toBe(authorReceipt.member.hash);
     for (const url of [appsUrl, storeTabUrl]) {
       await page.goto(url);
       await expect(storeRow.getByText('Installed', { exact: true })).toBeVisible();
@@ -865,85 +968,30 @@ exec "${gitPath}" -c protocol.https.allow=never ${providerRemotes} -c "url.file:
     }
     expect(readStoreReceipt()).toBe(pendingJson);
 
-  } finally {
-    github?.stop(true);
-    await instance.dispose();
-  }
-});
-
-test('[JOURNEY-019] [STORE-014] [STORE-015] [STORE-016] publishes a private app and installs it with approval on a fresh host', async ({ page }) => {
-  test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
-  test.setTimeout(150_000);
-  const instance = await createInitialInstallationInstance('chrona-store-publish-', 1);
-  let github: ReturnType<typeof Bun.serve> | undefined;
-  try {
-    const local = join(instance.root, 'local-app');
-    await mkdir(local);
-    await Bun.write(join(local, 'module.json'), JSON.stringify({ name: 'local-app', entry: 'index.ts', keepAlive: true }));
-    await Bun.write(join(local, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
-    await Bun.write(join(local, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
-      build: { commands: [], toolchain: 'Bun', target: 'bun' } }));
-    await instance.prepareReleases({ store: storeRoot, 'local-app': local });
-    const internal = join(instance.root, 'external/store');
-    const published = join(instance.root, 'published-git-source');
-    const publishedName = 'chrona-module-local-app';
-    const publishedUrl = `https://github.com/fixture/${publishedName}`;
-    let publicationRequests = 0;
-    github = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
-      const pathname = new URL(request.url).pathname;
-      if (request.headers.get('authorization') !== `Bearer ${githubToken}`) return new Response(null, { status: 401 });
-      if (pathname === `/repos/fixture/${publishedName}`) return Response.json({ private: true });
-      if (pathname !== '/user/repos' || request.method !== 'POST') return new Response(null, { status: 404 });
-      publicationRequests++;
-      const body = await request.json();
-      if (body.name !== publishedName || body.private !== true) return new Response(null, { status: 422 });
-      gitAt(instance.root, 'init', '--bare', '--template=', '--initial-branch=main', published);
-      return Response.json({ html_url: publishedUrl }, { status: 201 });
-    } });
-    await pointStoreToGitHub(internal, github.url.origin);
-    const gitPath = Bun.which('git')!;
-    const gitWrapper = join(instance.root, 'bin/git');
-    await Bun.write(gitWrapper, `#!/bin/sh
-case " $* " in
-  *" remote add -t main origin ${publishedUrl} "*) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || exit 73 ;;
-  *" ${publishedUrl} "*) [ "$CHRONA_STORE_AUTHORIZATION" = '${githubAuthorization}' ] || exit 73 ;;
-  *) [ -z "$CHRONA_STORE_AUTHORIZATION" ] || exit 75 ;;
-esac
-exec "${gitPath}" -c protocol.https.allow=never -c "url.file://${published}.insteadOf=${publishedUrl}" "$@"
-`);
-    await Bun.spawn(['chmod', '+x', gitWrapper]).exited;
-    await initialize(instance);
-    const web = await install(instance, 'web');
-    await install(instance, 'store');
-    await install(instance, 'local-app');
-    await startBrowser(instance, web, page);
-    const auth = await page.request.post(`${instance.origin}/api/web/secrets/store_github`, { data: { value: { pat: githubToken } } });
-    expect(auth.ok()).toBe(true);
-    await page.goto(`${instance.origin}/apps`);
-    const library = page.getByRole('tabpanel', { name: 'My apps' });
-    const localCard = library.getByRole('region', { name: 'local-app' });
-    await library.getByRole('button', { name: 'Check updates', exact: true }).click();
-    await expect(localCard.getByText('Local only')).toBeVisible({ timeout: 30_000 });
-    await localCard.getByRole('button', { name: 'Publish to GitHub' }).click();
-    const publishDialog = page.getByRole('dialog', { name: 'Publish to GitHub' });
-    await expect(publishDialog.getByText('index.ts', { exact: false })).toBeVisible();
-    await publishDialog.getByRole('button', { name: 'Create private repository and publish' }).click();
-    await expect(publishDialog.getByRole('link', { name: 'Open GitHub repository' })).toHaveAttribute('href', publishedUrl, { timeout: 20_000 });
-    expect(publicationRequests).toBe(1);
-    expect(gitAt(published, 'show', 'refs/heads/main:module.json')).toContain('local-app');
     const second = await createInitialInstallationInstance('chrona-store-second-', 1);
     try {
-      await second.prepareReleases({ store: storeRoot });
+      await second.prepareReleases({ store: resolve(workspace, 'chrona-module-store') });
       await second.refreshRelease('store', internal);
       await cp(join(instance.root, 'bin/git'), join(second.root, 'bin/git'));
-      await initialize(second);
-      const secondWeb = await install(second, 'web');
-      await install(second, 'store');
-      await startBrowser(second, secondWeb, page);
+      const secondEmpty = second.start();
+      await expect.poll(async () => { try { return (await second.get('/ready')).status; } catch { return 0; } }).toBe(200);
+      expect((await secondEmpty.stop()).code).toBe(0);
+      const secondWeb = await install('web', second);
+      await install('store', second);
+      const secondWebData = join(second.dataDir, 'platform/data', secondWeb);
+      const secondToken = randomBytes(32).toString('base64url');
+      await Bun.write(join(secondWebData, 'web-host.json'), JSON.stringify({ publicUrl: second.origin, requireSetupLink: true }));
+      await Bun.write(join(secondWebData, 'web-setup.json'), JSON.stringify({ digest: createHash('sha256').update(secondToken).digest('hex'), expiresAt: Date.now() + 60_000 }));
+      second.start();
+      await expect.poll(async () => { try { return (await second.get('/api/web/auth/status')).status; } catch { return 0; } }).toBe(200);
+      await page.goto(`${second.origin}/#setup=${secondToken}`);
+      await page.getByLabel('New password', { exact: true }).fill('synthetic-store-password');
+      await page.getByLabel('Confirm new password', { exact: true }).fill('synthetic-store-password');
+      await page.getByRole('button', { name: 'Set password and sign in' }).click();
+      await expect.poll(async () => (await page.request.get(`${second.origin}/api/web/auth/status`)).json()).toMatchObject({ authenticated: true });
       expect((await page.request.post(`${second.origin}/api/web/secrets/store_github`, { data: { value: { pat: githubToken } } })).ok()).toBe(true);
       await page.goto(`${second.origin}/apps?tab=store/main`);
       await page.getByRole('button', { name: 'Install from Git URL', exact: true }).click();
-      const gitDialog = page.getByRole('dialog', { name: 'Install from Git URL' });
       await gitDialog.getByRole('textbox', { name: 'GitHub repository URL' }).fill(publishedUrl);
       await gitDialog.getByRole('button', { name: 'Preview commit' }).click();
       const publishedCommit = gitAt(published, 'rev-parse', 'refs/heads/main');
