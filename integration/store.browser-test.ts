@@ -104,14 +104,12 @@ case " $* " in
 esac
 `);
     await chmod(join(bin, 'git'), 0o700);
-    const preload = join(instance.root, 'release-attachment.ts');
+    const preload = join(instance.root, 'npm-helper.ts');
     await Bun.write(preload, `
 const commit = process.env.CHRONA_BUILD_SOURCE_COMMIT;
 if (Bun.which('go')) throw Error('Go should be absent during Device Access installation');
-globalThis.fetch = async url => {
-  if (String(url) !== ${JSON.stringify(`${github}/releases/download/device-access-`)} + commit + '/chrona-tsnet-linux-x64') throw Error('Unexpected attachment URL');
-  return new Response(commit === ${JSON.stringify(corrupt)} ? 'wrong bytes' : Bun.file(${JSON.stringify(asset)}));
-};
+await Bun.write('node_modules/@chrona-org/tsnet-linux-x64/chrona-tsnet',
+  commit === ${JSON.stringify(corrupt)} ? 'wrong bytes' : Bun.file(${JSON.stringify(asset)}));
 `);
     const bun = join(bin, 'bun');
     const deps = await Bun.file(bun).text();
@@ -207,7 +205,7 @@ ${deps.split('\n').slice(1).join('\n')}`);
     expect(await Bun.file(join(nodeState, 'tailscaled.state')).text()).toBe('synthetic persistent device identity');
 
     const rejected = await changePin(migrated);
-    expect(rejected.stderr).toContain(`Device Access release attachment SHA-256 mismatch for ${corrupt}`);
+    expect(rejected.stderr).toContain('Device Access npm helper SHA-256 mismatch');
     expect(await check()).toMatchObject({ update: 'available', latestCommit: migrated });
     await page.goto(`${instance.origin}/p/store/main`);
     await page.getByRole('button', { name: 'Update Device Access', exact: true }).click();

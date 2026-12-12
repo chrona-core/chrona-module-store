@@ -14,7 +14,7 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Antigravity CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Antigravity CLI.",
-      "commit": "542b0d613bb3a9c87cb2912a264883c114c17a67"
+      "commit": "e93bcff7a1b6f2849580bfc14c538ad944ef0ccc"
     },
     "author": {
       "repository": "https://github.com/chrona-core/chrona-module-author",
@@ -54,7 +54,7 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
-      "commit": "f15c9581867877b02d140518a1187e0f68d817a6"
+      "commit": "9066220a8782972852397edbc14dd2d1f9462dba"
     },
     "device-access": {
       "repository": "https://github.com/chrona-core/chrona-module-device-access",
@@ -68,7 +68,7 @@
       "requires": [
         "web"
       ],
-      "commit": "e685e8fd5c6833d8f112a0c72e501b3db9f15e35"
+      "commit": "236d6ce029b5acf61f9415ccf0b3f1d2bfa82b34"
     },
     "direct": {
       "repository": "https://github.com/chrona-core/chrona-module-direct",
@@ -150,7 +150,7 @@
       "requires": [],
       "requirements": "需要在 Chrona 主机安装 Pi 并完成模型认证。",
       "requirementsEn": "Requires Pi on the Chrona host and model authentication.",
-      "commit": "ca1c582b65b10e2c48b22c46eae5272b6ef3c780"
+      "commit": "1110d1d81d694f3ec6931e6890fc523b20ac5344"
     },
     "qq": {
       "repository": "https://github.com/chrona-core/chrona-module-qq",
@@ -194,7 +194,7 @@
       "requires": [],
       "requirements": "需要可访问的 Chrona Provider daemon 地址和配对凭据。",
       "requirementsEn": "Requires a reachable Chrona Provider daemon and pairing credentials.",
-      "commit": "2bb5221075c8e54e634aa62c989a91aa0126f622"
+      "commit": "c6efeea9512af81412da22576febd6fc9f837eb3"
     },
     "store": {
       "repository": "https://github.com/chrona-core/chrona-module-store",
