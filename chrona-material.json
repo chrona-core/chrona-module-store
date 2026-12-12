@@ -17,12 +17,13 @@
     "src/repository.ts",
     "src/store.css",
     "src/submissions.ts",
-    "src/updates.ts"
+    "src/updates.ts",
+    "tsconfig.json"
   ],
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "cdf312e4e3c76e8297c8ddf1e8c1560207165df06ae988575c394cb27d1dbb71"
+      "sha256": "46d0b565a4ca5cef75fe793587cdee04d03728469f8fe8a0c7c3ba6ab3e97e5d"
     },
     {
       "path": "dist/page.css",

@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { chrona, ModelError, type ChronaCalls } from 'chrona';
-import type { Release } from './catalog';
+import type { HistoryMigration, Release } from './catalog';
 
 export type Receipt = ChronaCalls['modules.receipt']['output'];
 export type Target = ChronaCalls['modules.admit']['args']['target'];
@@ -14,7 +14,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS git_submissions (
   key TEXT PRIMARY KEY, submitterHash TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL,
   commitId TEXT NOT NULL, moduleId TEXT, baseline TEXT, admissionId TEXT NOT NULL, receiptJson TEXT, callError TEXT
 );
-CREATE INDEX IF NOT EXISTS git_submissions_name ON git_submissions(name);`);
+CREATE INDEX IF NOT EXISTS git_submissions_name ON git_submissions(name);
+CREATE TABLE IF NOT EXISTS git_history_migrations (
+  requestKey TEXT PRIMARY KEY, oldCommit TEXT NOT NULL, newBase TEXT NOT NULL, activated INTEGER NOT NULL DEFAULT 0
+);`);
 
 export const requestKey = (parts: unknown[]) => `store:${createHash('sha256').update(JSON.stringify([chrona.self.hash, ...parts])).digest('hex')}`;
 
@@ -46,13 +49,31 @@ export function requests(release: Release) {
   return db.query<Request, [string]>('SELECT * FROM git_submissions WHERE name=? ORDER BY rowid DESC').all(release.name);
 }
 
-export async function beginRequest(release: Release, target: Target, url: string, branch: string, key: string) {
+export function requestMigration(key: string) {
+  return db.query<HistoryMigration, [string]>('SELECT oldCommit AS "from", newBase AS "to" FROM git_history_migrations WHERE requestKey=?').get(key);
+}
+
+export function migrationsFromWorkspaceHead(name: string, moduleId: string, url: string, branch: string, head: string) {
+  return db.query<Request & { activated: number }, [string, string, string, string, string]>(`SELECT s.*, m.activated FROM git_history_migrations m
+    JOIN git_submissions s ON s.key=m.requestKey
+    WHERE s.name=? AND s.moduleId=? AND s.url=? AND s.branch=? AND m.oldCommit=?
+      AND s.receiptJson IS NOT NULL AND s.callError IS NULL ORDER BY s.rowid DESC`).all(name, moduleId, url, branch, head);
+}
+
+export function confirmActivatedMigration(key: string) {
+  db.query('UPDATE git_history_migrations SET activated=1 WHERE requestKey=?').run(key);
+}
+
+export async function beginRequest(release: Release, target: Target, url: string, branch: string, key: string, migration?: HistoryMigration) {
   const admissionId = await admit(target, `admit:${key}`);
   const request: Request = { key, submitterHash: chrona.self.hash, name: release.name, url, branch, commitId: release.commit,
     moduleId: target.moduleId, baseline: target.expectedActiveHash, admissionId, receiptJson: null, callError: null };
-  db.query(`INSERT INTO git_submissions (key, submitterHash, name, url, branch, commitId, moduleId, baseline, admissionId)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, request.submitterHash, request.name, url, branch, request.commitId,
-      request.moduleId, request.baseline, admissionId);
+  db.transaction(() => {
+    db.query(`INSERT INTO git_submissions (key, submitterHash, name, url, branch, commitId, moduleId, baseline, admissionId)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, request.submitterHash, request.name, url, branch, request.commitId,
+        request.moduleId, request.baseline, admissionId);
+    if (migration) db.query('INSERT INTO git_history_migrations (requestKey, oldCommit, newBase) VALUES (?, ?, ?)').run(key, migration.from, migration.to);
+  })();
   return request;
 }
 
@@ -78,9 +99,10 @@ export async function observe(request: Request) {
   if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError) {
     return { request, receipt: saved };
   }
+  // Routed lookups require the exact Store version that submitted the candidate.
+  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved, stale: true };
   const receipt = await existingReceipt(request.key, request.admissionId, saved?.receiptId);
   if (receipt) return { request, receipt: rememberReceipt(request, receipt) };
-  if (request.submitterHash !== chrona.self.hash) return { request, receipt: saved };
   const call = await callStatus(request.key);
   if (call?.status === 'failed') {
     const error = call.error ?? 'The Chrona submission failed before a candidate receipt was created.';

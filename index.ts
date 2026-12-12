@@ -3,12 +3,12 @@ import { cp, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
-import { commitId, readCatalog, type Offer, type Release } from './src/catalog';
-import { fetchInstall, inspectRemote, workspaceRemote } from './src/repository';
+import { commitId, readCatalog, type HistoryMigration, type Offer, type Release } from './src/catalog';
+import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
 import { cachedUpdate, checkUpdate, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
-import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requests, type Receipt, type Request } from './src/submissions';
+import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requestMigration, requests, type Receipt, type Request } from './src/submissions';
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
 const inFlight = new Set<string>();
@@ -29,7 +29,7 @@ async function localRelease(release: Release) {
     }
   }
 }
-type Submission = { key: string; request?: Request; receipt?: Receipt; call?: CallState };
+type Submission = { key: string; request?: Request; receipt?: Receipt; call?: CallState; stale?: boolean };
 const running = (call?: CallState) => call && ['queued', 'running', 'waiting'].includes(call.status);
 const resumable = ({ request, receipt, call }: Submission) =>
   request?.submitterHash === chrona.self.hash && !request.callError && !receipt && !call ? request : undefined;
@@ -76,21 +76,22 @@ async function updateSubmission(release: Release, app: App, exactCommit?: string
   return undefined;
 }
 
-function submissionDetails({ request, receipt, call }: Submission, app?: App): Offer['submission'] {
+function submissionDetails({ request, receipt, call, stale }: Submission, app?: App): Offer['submission'] {
   if (!request) return undefined;
   const active = !!receipt && receipt.member.moduleId === app?.id && receipt.member.hash === app?.activeHash;
   return { commit: materialRequest(request) ? request.commitId.slice('material:'.length) : request.commitId, requestKey: request.key, admissionId: request.admissionId, receiptId: receipt?.receiptId,
-    state: active ? 'active' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: request.callError ?? call?.error };
+    state: active ? 'active' : stale ? 'unconfirmed' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: request.callError ?? call?.error };
 }
 
-function present(release: Release, apps: App[], submission: Submission): Offer {
+function present(release: Release, apps: App[], submission: Submission = { key: '' }): Offer {
   const { name, title, titleZh, description, descriptionEn, category, categoryZh, icon, commit, requirements, requirementsEn, unavailable, unavailableEn } = release;
   const app = apps.find(row => row.name === name);
-  const { receipt, call, request } = submission;
+  const { receipt, call, request, stale } = submission;
   const removableModuleId = app?.activeHash && app.status !== 'migrating' ? app.id : undefined;
   const missing = release.requires.filter(dep => !apps.some(row => row.name === dep && row.status === 'active' && row.activeHash));
   let status: Offer['status'] = 'available';
   if (app?.activeHash && app.status === 'active') status = 'installed';
+  else if (stale) status = 'unconfirmed';
   else if (receipt?.state === 'pending_approval') status = 'pending_approval';
   else if (receipt?.state === 'submitted' || running(call)) status = 'checking';
   else if (receipt?.state === 'rejected' || call?.status === 'failed' || request?.callError) status = 'rejected';
@@ -98,14 +99,16 @@ function present(release: Release, apps: App[], submission: Submission): Offer {
   else if (app?.activeHash || receipt?.state === 'approved') status = 'inactive';
   else if (unavailable) status = 'unavailable';
   return { name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
+    runtimeStatus: app?.status,
     ...(removableModuleId ? { removableModuleId, activeHash: app?.activeHash ?? undefined } : {}),
     submission: submissionDetails(submission, app),
-    ...(receipt?.state === 'pending_approval' && receipt.approvalId ? { approvalId: receipt.approvalId } : {}) };
+    ...(!stale && receipt?.state === 'pending_approval' && receipt.approvalId ? { approvalId: receipt.approvalId } : {}) };
 }
 
 function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
   const { receipt, call, request } = submission;
   const result = { ...offer, submission: submissionDetails(submission, app) };
+  if (submission.stale) return { ...result, update: 'unconfirmed' };
   if (receipt?.state === 'pending_approval' && receipt.approvalId) return { ...result, approvalId: receipt.approvalId };
   if (receipt?.state === 'submitted' || running(call)) return { ...result, status: 'checking' };
   if (resumable(submission) && request?.commitId === offer.latestCommit) return result;
@@ -136,6 +139,8 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
   let upstream = { url: release.repository, branch: release.branch ?? 'main' };
   let key = installation.key;
   let request = resumable(installation);
+  let migration: HistoryMigration | undefined;
+  let migrationWorkspace: string | undefined;
   if (update) {
     if (!app || app.id !== update.moduleId || app.activeHash !== update.activeHash || app.status === 'migrating') {
       throw new ModelError('conflict', 'Installed version changed. Refresh the catalog.');
@@ -150,8 +155,12 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       throw new ModelError('conflict', checked.updateError ?? 'Official head or local workspace changed. Check updates again.');
     }
     upstream = checked.workspace.upstream;
+    migration = checked.historyMigration;
+    migrationWorkspace = checked.workspace.repository;
     offer = { ...offer, ...checked };
-    if (request && (request.url !== upstream.url || request.branch !== upstream.branch)) {
+    const priorMigration = request && requestMigration(request.key);
+    if (request && (request.url !== upstream.url || request.branch !== upstream.branch ||
+      priorMigration?.from !== migration?.from || priorMigration?.to !== migration?.to)) {
       throw new ModelError('conflict', 'Official source changed. Check the original update receipt.');
     }
     key = request?.key ?? requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]);
@@ -160,6 +169,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
   const dir = stageName(key);
   const stage = join(chrona.paths.content, dir);
   let settled = false;
+  let submittedToChrona = false;
   try {
     if (!update && (!request || !existsSync(stage))) {
       // A saved request keeps its exact key and staging path even if a fetch must be repeated.
@@ -176,10 +186,17 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       if (local) release = { ...release, commit: localCommit(release.commit) };
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
-    request ??= await beginRequest(release, target, upstream.url, upstream.branch, key);
+    request ??= await beginRequest(release, target, upstream.url, upstream.branch, key, migration);
+    if (migration && migrationWorkspace) {
+      const { dirty, head } = await workspaceState(migrationWorkspace);
+      if (dirty || head !== migration.from || !await ensureUpstream(migrationWorkspace, upstream, false)) {
+        throw new ModelError('conflict', 'Local workspace or its upstream changed. Check updates again.');
+      }
+    }
     const bundled = materialRequest(request);
     const item = { name: release.name, dir, intent: { changes: [bundled ? `Install ${release.name} from host-provided material`
       : `${update ? 'Update' : 'Install'} ${release.name} from ${upstream.url} at ${release.commit}`], ...(update ? { requireApproval: true as const } : {}) } };
+    submittedToChrona = true;
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
       admissionId: request.admissionId, item: bundled ? item : { ...item, commit: release.commit },
     }, { key }));
@@ -187,7 +204,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     const submitted = { key, request, receipt };
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);
   } catch (error) {
-    if (!request) throw error;
+    if (!request || !submittedToChrona) throw error;
     console.error(JSON.stringify({ component: 'store', event: 'submission_reply_failed', app: release.name, error: String(error) }));
     const submitted = await savedSubmission(request);
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);
@@ -203,17 +220,27 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
 
 async function catalogOffer(release: Release, apps: App[]) {
   const app = apps.find(row => row.name === release.name);
-  const offer = { ...present(release, apps, release.commit ? await installSubmission(release, app) : { key: '' }),
-    runtimeStatus: app?.status };
-  if (!app?.activeHash || app.status === 'migrating') return offer;
-  const pending = await updateSubmission(release, app);
-  const check = await cachedUpdate(release, { ...app, activeHash: app.activeHash });
-  if (pending) return presentUpdate({ ...offer, ...check }, pending, app);
-  const lastUpdate = requests(release).find(row => row.moduleId === app.id && row.baseline !== null && (
-    row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash ||
-    !row.receiptJson && !row.callError && row.moduleId === chrona.self.moduleId && row.submitterHash !== chrona.self.hash
-  ));
-  return { ...offer, ...check, ...(lastUpdate ? { submission: submissionDetails(await savedSubmission(lastUpdate), app) } : {}) };
+  let offer = present(release, apps);
+  try {
+    if (release.commit) offer = present(release, apps, await installSubmission(release, app));
+    if (!app?.activeHash || app.status === 'migrating') return offer;
+    const pending = await updateSubmission(release, app);
+    const check = await cachedUpdate(release, { ...app, activeHash: app.activeHash });
+    if (pending) return presentUpdate({ ...offer, ...check }, pending, app);
+    const self = app.id === chrona.self.moduleId;
+    const lastUpdate = requests(release).find(row => {
+      if (row.moduleId !== app.id || row.baseline === null) return false;
+      const saved = row.receiptJson ? JSON.parse(row.receiptJson) as Receipt : undefined;
+      return saved?.member.hash === app.activeHash || (self && row.submitterHash !== chrona.self.hash &&
+        !row.callError && saved?.state !== 'approved' && saved?.state !== 'rejected');
+    });
+    const submission = lastUpdate && submissionDetails(await savedSubmission(lastUpdate), app);
+    const update = self && submission?.state === 'active' && ['unchecked', 'current'].includes(check.update) ? 'updated' : check.update;
+    return { ...offer, ...check, update, ...(submission ? { submission } : {}) } satisfies Offer;
+  } catch (error) {
+    console.error(JSON.stringify({ component: 'store', event: 'catalog_status_failed', app: release.name, error: String(error) }));
+    return app?.activeHash ? { ...offer, update: 'unconfirmed' } as const : { ...offer, status: 'unconfirmed' } as const;
+  }
 }
 
 async function resolveCustom(app: App, known?: Release, discoverBranch = false) {
@@ -271,13 +298,13 @@ on('tool', async event => {
     const apps = await listApps();
     const privateAccess = catalog.some(release => release.private) && Boolean(await privateGitToken());
     const known = event.args.official === true ? catalog : [...catalog, ...custom.filter(release => !catalog.some(item => item.name === release.name))];
-    if (event.args.library === true) {
-      const installed = apps.filter(app => app.activeHash);
-      return { result: { items: await Promise.all(installed.map(app => catalogOffer(known.find(item => item.name === app.name) ?? customRelease(app), apps))) } };
-    }
-    return { result: { items: await Promise.all(known.map(async release => catalogOffer(
-      release.private && !privateAccess && !await localRelease(release) ? { ...release, ...privateAccessUnavailable } : release, apps,
-    ))) } };
+    const entries = event.args.library === true
+      ? apps.filter(app => app.activeHash).map(app => known.find(item => item.name === app.name) ?? customRelease(app))
+      : await Promise.all(known.map(async release => release.private && !privateAccess && !await localRelease(release)
+        ? { ...release, ...privateAccessUnavailable } : release));
+    const items = event.args.baseOnly === true ? entries.map(release => present(release, apps))
+      : await Promise.all(entries.map(release => catalogOffer(release, apps)));
+    return { result: { items } };
   }
   if (event.id === 'preview-github') return { result: await previewGitHub(String(event.args.url)) };
   if (event.id === 'install-github') {

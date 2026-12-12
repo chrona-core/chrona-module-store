@@ -1,3 +1,5 @@
+export type HistoryMigration = { from: string; to: string };
+
 export type Release = {
   name: string;
   title: string;
@@ -9,6 +11,7 @@ export type Release = {
   icon?: string;
   commit: string;
   repository: string;
+  historyMigration?: HistoryMigration;
   private?: true;
   custom?: boolean;
   branch?: string;
@@ -37,7 +40,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   source?: 'official' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
   runtimeStatus?: string;
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
-  update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed';
+  update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'updated' | 'unconfirmed';
   updateError?: string;
 };
 
@@ -58,6 +61,16 @@ const slug = /^[a-z][a-z0-9-]{1,40}$/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && !!value.trim();
 const optionalText = (value: unknown): value is string | undefined => value === undefined || text(value, 500);
+const fullCommit = (value: unknown): value is string => typeof value === 'string' && commitId.test(value);
+
+function readHistoryMigration(value: unknown, commit: string, name: string): HistoryMigration | undefined {
+  if (value === undefined) return;
+  if (!object(value) || !fullCommit(value.from) || !fullCommit(value.to) || value.from === value.to ||
+    value.from.length !== commit.length || value.to.length !== commit.length || commit === value.from) {
+    throw new Error(`Invalid official history migration: ${name}`);
+  }
+  return { from: value.from, to: value.to };
+}
 
 export function readCatalog(value: unknown): Release[] {
   if (!object(value) || value.schema !== 1 || !object(value.applications)) throw new Error('Invalid application catalog');
@@ -75,8 +88,10 @@ export function readCatalog(value: unknown): Release[] {
     }
     const { title, titleZh, description, descriptionEn, category, categoryZh, icon, commit, repository, requires,
       requirements, requirementsEn, unavailable, unavailableEn } = entry;
+    const historyMigration = readHistoryMigration(entry.historyMigration, commit, name);
     return { name, title, titleZh, description, descriptionEn, category, categoryZh,
       ...(typeof icon === 'string' ? { icon } : {}), commit, repository, requires,
+      ...(historyMigration ? { historyMigration } : {}),
       ...(entry.private === true ? { private: true } as const : {}),
       requirements, requirementsEn, unavailable, unavailableEn };
   });

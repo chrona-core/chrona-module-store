@@ -2,13 +2,16 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chrona, ModelError } from 'chrona';
 import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, readCommitNotes, workspaceState } from './repository';
-import { admit, db, observe, requests, type Receipt, type Target } from './submissions';
-import { commitId, type Offer, type Release, type Workspace } from './catalog';
+import { admit, confirmActivatedMigration, db, migrationsFromWorkspaceHead, observe, requests, type Receipt, type Target } from './submissions';
+import { commitId, type HistoryMigration, type Offer, type Release, type Workspace } from './catalog';
 import { privateGitToken } from './access';
 
 export type App = { name: string; id: string; activeHash: string | null; status: string; description?: string };
 export type ActiveApp = App & { activeHash: string };
-type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace' | 'source'> & { update: NonNullable<Offer['update']> };
+type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace' | 'source'> & {
+  update: NonNullable<Offer['update']>;
+  historyMigration?: HistoryMigration;
+};
 
 // Keep the old Store's exact material evidence available for legacy Git onboarding.
 db.exec(`CREATE TABLE IF NOT EXISTS official_material (repository TEXT NOT NULL, commit_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(repository, commit_id));
@@ -41,7 +44,9 @@ async function readWorkspace(release: Release, app: ActiveApp) {
   const checked = seededLegacy.get(app.id, release.repository, app.activeHash);
   const knownCommit = !checked && seedCommit && commitId.test(seedCommit) ? seedCommit : undefined;
   const submitted = requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash);
-  if (!release.custom && !checked?.verified && !submitted && (!release.private || await privateGitToken())) {
+  // A migration source must be retained locally. The official remote may no longer serve that commit.
+  const rewrittenSeed = release.historyMigration && knownCommit === release.historyMigration.from;
+  if (!release.custom && !rewrittenSeed && !checked?.verified && !submitted && (!release.private || await privateGitToken())) {
     const root = await mkdtemp(join(chrona.paths.content, 'store-seed-'));
     const gitDir = join(root, 'source');
     try {
@@ -100,6 +105,28 @@ export async function openWorkspace(release: Release, app: ActiveApp, configure 
   return workspace;
 }
 
+function verifiedMigrationUpstream(release: Release, workspace: Workspace) {
+  return !release.custom && (workspace.origin === 'host' || workspace.origin === 'store') &&
+    workspace.upstream.url === release.repository && workspace.upstream.branch === (release.branch ?? 'main') &&
+    workspace.upstreamConfigured === true;
+}
+
+async function hasMigratedHead(release: Release, app: ActiveApp, workspace: Workspace, head: string) {
+  if (!verifiedMigrationUpstream(release, workspace)) return false;
+  const { repository, sourceCommit, upstream } = workspace;
+  for (const request of migrationsFromWorkspaceHead(release.name, app.id, upstream.url, upstream.branch, head)) {
+    const receipt = JSON.parse(request.receiptJson!) as Receipt;
+    if (receipt.state === 'rejected') continue;
+    // An exact active hash proves activation even when Store missed the final receipt.
+    if (receipt.member.hash === app.activeHash && request.commitId === sourceCommit) {
+      if (!request.activated) confirmActivatedMigration(request.key);
+      return true;
+    }
+    if ((request.activated || receipt.state === 'approved') && await isAncestor(repository, request.commitId, sourceCommit)) return true;
+  }
+  return false;
+}
+
 async function inspect(release: Release, app: ActiveApp, workspace: Workspace, latestCommit: string): Promise<Check> {
   const { repository, sourceCommit, upstream, origin } = workspace;
   const result = { workspace, latestCommit, officialUrl: upstream.url };
@@ -108,10 +135,16 @@ async function inspect(release: Release, app: ActiveApp, workspace: Workspace, l
     return { ...result, update: prior ? 'modified' : 'unknown' };
   }
   const activeCanFollow = await isAncestor(repository, sourceCommit, latestCommit);
-  const worktree = await workspaceState(repository);
-  if (!activeCanFollow || worktree.dirty || !await isAncestor(repository, worktree.head, latestCommit)) {
+  const { head, dirty } = await workspaceState(repository);
+  const migration = release.historyMigration;
+  if (!activeCanFollow && !dirty && migration && sourceCommit === migration.from && head === migration.from &&
+    verifiedMigrationUpstream(release, workspace) && await isAncestor(repository, release.commit, latestCommit) &&
+    await isAncestor(repository, migration.to, release.commit)) {
+    return { ...result, latestCommit: release.commit, update: release.unavailable ? 'unavailable' : 'available', historyMigration: migration };
+  }
+  if (!activeCanFollow || dirty || !await isAncestor(repository, head, latestCommit) && !await hasMigratedHead(release, app, workspace, head)) {
     const noIncoming = sourceCommit === latestCommit || await isAncestor(repository, latestCommit, sourceCommit);
-    const approvedAhead = release.custom && !worktree.dirty && worktree.head === sourceCommit && sourceCommit !== latestCommit && noIncoming;
+    const approvedAhead = release.custom && !dirty && head === sourceCommit && sourceCommit !== latestCommit && noIncoming;
     return { ...result, update: approvedAhead ? 'ahead' : noIncoming ? 'local' : 'modified' };
   }
   if (sourceCommit === latestCommit) return { ...result, update: 'current' };

@@ -112,18 +112,6 @@
       "requires": [],
       "commit": "dcc5106eef6bdbdf5e46a45a86f15c941bc80e95"
     },
-    "memory-local": {
-      "repository": "https://github.com/chrona-core/chrona-module-memory-local",
-      "title": "Local Memory",
-      "titleZh": "本地记忆",
-      "description": "在本地 SQLite 数据库中保存和检索记忆。",
-      "descriptionEn": "Store and recall memories in a local SQLite database.",
-      "category": "Productivity",
-      "categoryZh": "效率工具",
-      "icon": "database",
-      "requires": [],
-      "commit": "8705f31b119426d3c59e6a0d07345a40a9a6d693"
-    },
     "mind": {
       "repository": "https://github.com/chrona-core/chrona-module-mind",
       "title": "Mind",
