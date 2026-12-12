@@ -249,6 +249,9 @@ export default defineChronaPage(function AppStore() {
     unknown: t('No matching official release', '未匹配官方版本'),
     unavailable: t('Update unavailable', '暂不可更新'),
     check_failed: t('Check failed', '检查更新失败'),
+    submission_failed: t('Update submission failed', '更新提交失败'),
+    validation_failed: t('Build or validation failed', '构建或检查失败'),
+    not_approved: t('Update not approved', '更新审批未通过'),
     updated: t('Updated', '已更新'),
     unconfirmed: status.unconfirmed,
   };
@@ -518,6 +521,15 @@ export default defineChronaPage(function AppStore() {
                 </span>
               </div>}
             </div>
+            {item.update === 'validation_failed' && <StatusBanner tone="danger" title={t(
+              'The update failed before approval. No approval was created. The current version is still active. Check for updates after a fix is published.',
+              '更新在审批前构建或检查失败，未生成审批。当前版本仍在运行，请在修复发布后重新检查更新。')} />}
+            {item.update === 'not_approved' && <StatusBanner tone="warning" title={t(
+              'The approval was declined or expired. The current version is still active.',
+              '审批被拒绝或已过期，当前版本仍在运行。')} />}
+            {item.update === 'submission_failed' && <StatusBanner tone="danger" title={t(
+              'The update could not be submitted. The current version is still active. See the submission receipt below.',
+              '更新提交失败，当前版本仍在运行。请查看下方提交回执。')} />}
             {item.updateError && <StatusBanner tone="warning" title={item.updateError} />}
             {needsReview && <StatusBanner tone="warning" title={t('The current version stays active while you review or merge changes.', '核对或合并改动期间，当前版本继续运行。')} />}
             <div className="store-detail-actions">

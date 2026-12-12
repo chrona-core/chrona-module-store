@@ -29,7 +29,7 @@ async function localRelease(release: Release) {
     }
   }
 }
-type Submission = { key: string; request?: Request; receipt?: Receipt; call?: CallState; stale?: boolean };
+type Submission = { key: string; request?: Request; receipt?: Receipt; call?: CallState; stale?: boolean; diagnostic?: string };
 const running = (call?: CallState) => call && ['queued', 'running', 'waiting'].includes(call.status);
 const resumable = ({ request, receipt, call }: Submission) =>
   request?.submitterHash === chrona.self.hash && !request.callError && !receipt && !call ? request : undefined;
@@ -40,6 +40,16 @@ async function releases() {
 
 async function savedSubmission(request: Request): Promise<Submission> {
   const observed = await observe(request);
+  const { receipt } = observed;
+  if (receipt?.state === 'rejected' && !receipt.approvalId) {
+    // Only show bounded diagnostics for this exact candidate. A report may have aged out.
+    const listing = await chrona.call('modules.list', { name: request.name, detail: true, limit: 1 }).catch(() => undefined);
+    const app = listing?.items[0];
+    if (app && app.id === receipt.member.moduleId && 'versions' in app) {
+      const version = app.versions.find(v => v.hash === receipt.member.hash && v.status === 'rejected');
+      return { key: request.key, ...observed, diagnostic: version?.errors?.[0] };
+    }
+  }
   return { key: request.key, ...observed };
 }
 
@@ -76,11 +86,11 @@ async function updateSubmission(release: Release, app: App, exactCommit?: string
   return undefined;
 }
 
-function submissionDetails({ request, receipt, call, stale }: Submission, app?: App): Offer['submission'] {
+function submissionDetails({ request, receipt, call, stale, diagnostic }: Submission, app?: App): Offer['submission'] {
   if (!request) return undefined;
   const active = !!receipt && receipt.member.moduleId === app?.id && receipt.member.hash === app?.activeHash;
   return { commit: materialRequest(request) ? request.commitId.slice('material:'.length) : request.commitId, requestKey: request.key, admissionId: request.admissionId, receiptId: receipt?.receiptId,
-    state: active ? 'active' : stale ? 'unconfirmed' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: request.callError ?? call?.error };
+    state: active ? 'active' : stale ? 'unconfirmed' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: diagnostic ?? request.callError ?? call?.error };
 }
 
 function present(release: Release, apps: App[], submission: Submission = { key: '' }): Offer {
@@ -113,7 +123,11 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
   if (receipt?.state === 'submitted' || running(call)) return { ...result, status: 'checking' };
   if (resumable(submission) && request?.commitId === offer.latestCommit) return result;
   if (offer.latestCommit === request?.commitId || !receipt && !request?.callError) {
-    return { ...result, update: 'unavailable', updateError: request?.callError ?? call?.error ?? 'An update request already exists for this baseline. Check its receipt.' };
+    if (receipt?.state === 'rejected') {
+      return { ...result, update: receipt.approvalId ? 'not_approved' : 'validation_failed' };
+    }
+    if (request?.callError || call?.status === 'failed') return { ...result, update: 'submission_failed' };
+    return { ...result, update: 'unconfirmed' };
   }
   return result;
 }
@@ -290,7 +304,8 @@ on('tool', async event => {
   if (event.id === 'settings') {
     return { result: { version: 1, values: {}, managedCredentials: ['store_github_read', githubAccess], sections: [{
       id: 'github', title: 'GitHub', fields: await Promise.all([
-        { name: 'store_github_read', label: 'Antigravity read-only token' }, { name: githubAccess, label: 'GitHub access token' },
+        ...(catalog.some(entry => entry.private) ? [{ name: 'store_github_read', label: 'Private catalog read-only token' }] : []),
+        { name: githubAccess, label: 'GitHub access token' },
       ].map(async secret => ({ key: secret.name, kind: 'secret', label: secret.label, secretName: secret.name, secretField: 'pat', configured: Boolean(await privateGitToken(secret.name)) }))),
     }] } };
   }

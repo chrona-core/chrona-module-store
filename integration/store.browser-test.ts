@@ -355,6 +355,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     git('add', '--force', '.');
     git('commit', '-m', 'Pinned Files fixture');
     const commit = git('rev-parse', 'HEAD');
+    await symlink(join(files, 'node_modules'), join(source, 'node_modules'), 'dir');
     const local = join(instance.root, 'local-app');
     await mkdir(local);
     await Bun.write(join(local, 'module.json'), JSON.stringify({ name: 'local-app', entry: 'index.ts', keepAlive: true }));
@@ -375,12 +376,12 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
       return { name, repository, directory, commit, display, artifacts: material.artifacts };
     }));
     await instance.prepareReleases({ store: storeRoot, author: resolve(workspace, 'chrona-module-author'), 'local-app': local }, undefined, undefined,
-      Object.fromEntries(providers.map(({ name, directory }) => [name, directory])));
+      { files: source, ...Object.fromEntries(providers.map(({ name, directory }) => [name, directory])) });
     const internal = join(instance.root, 'external/store');
     const catalog = await Bun.file(join(internal, 'catalog.json')).json();
     Object.assign(catalog.applications.files, { commit, unavailable: undefined, unavailableEn: undefined });
     for (const { name, display, repository, commit } of providers) {
-      catalog.applications[name] = { ...display, repository, requires: [], commit, ...(name === 'antigravity' ? { private: true } : {}) };
+      catalog.applications[name] = { ...display, repository, requires: [], commit, ...(name === 'codex' ? { private: true } : {}) };
     }
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
     catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
@@ -430,7 +431,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
       gitAt(directory, 'commit', '-m', 'Official initial fixture');
     }
     const gitPath = Bun.which('git')!;
-    const privateRepository = providers.find(provider => provider.name === 'antigravity')!.repository;
+    const privateRepository = providers.find(provider => provider.name === 'codex')!.repository;
     const fixtureToken = 'synthetic-store-github-read';
     const fixtureAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${fixtureToken}`).toString('base64')}`;
     const providerRemotes = providers.map(({ directory, repository }) => `-c "url.file://${directory}.insteadOf=${repository}"`).join(' ');
@@ -514,14 +515,15 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     await page.reload();
     await expect(storeTab).toHaveAttribute('aria-selected', 'true');
     await expect(card('Direct').getByRole('button', { name: 'Install Direct' })).toBeVisible();
-    await expect(card('Antigravity').getByText('Unavailable for installation')).toBeVisible();
-    await card('Antigravity').getByRole('button', { name: 'Details' }).click();
-    const antigravityDetails = page.getByRole('dialog', { name: 'Antigravity' });
-    await expect(antigravityDetails.getByText(/Configure a read-only credential/)).toBeVisible();
-    await antigravityDetails.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(card('Antigravity').getByRole('button', { name: 'Install Antigravity' })).toBeEnabled();
+    await expect(card('Codex').getByText('Unavailable for installation')).toBeVisible();
+    await card('Codex').getByRole('button', { name: 'Details' }).click();
+    const privateDetails = page.getByRole('dialog', { name: 'Codex' });
+    await expect(privateDetails.getByText(/Configure a read-only credential/)).toBeVisible();
+    await privateDetails.getByRole('button', { name: 'Close', exact: true }).click();
     await page.locator('.shell-page-settings').click();
     const credential = page.getByRole('dialog');
-    await page.getByRole('dialog').getByLabel('Antigravity read-only token').fill(fixtureToken);
+    await page.getByRole('dialog').getByLabel('Private catalog read-only token').fill(fixtureToken);
     const provision = page.waitForResponse(response => response.url().endsWith('/api/web/secrets/store_github_read') && response.request().method() === 'POST');
     await credential.getByRole('button', { name: 'Save', exact: true }).click();
     expect((await provision).ok()).toBe(true);
@@ -615,7 +617,12 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     expect(await (await page.request.get(`${instance.origin}/api/web/approvals`)).json()).toEqual([]);
     await page.getByRole('button', { name: 'Install Files' }).click();
     try {
-      await page.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
+      await expect(page.getByRole('link', { name: 'Review approval' }).or(card('Files').getByText('Installation declined or failed'))).toBeVisible({ timeout: 25_000 });
+      if (await card('Files').getByText('Installation declined or failed').isVisible()) {
+        await card('Files').getByRole('button', { name: 'Details' }).click();
+        throw new Error(await page.getByRole('dialog').innerText());
+      }
+      await page.getByRole('link', { name: 'Review approval' }).click();
     } catch (error) {
       const { stderr } = await server.stop();
       throw new Error(stderr.split('\n').filter(line => line.includes('module-build') || line.includes('module-git-build')).join('\n'), { cause: error });
@@ -868,9 +875,8 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
         });
         try {
           await page.goto(url);
-          const filesEntry = url === appsUrl ? card('Documents') : filesRow;
-          await expect(filesEntry).toBeVisible();
-          const openFiles = filesEntry.getByRole('button', { name: 'Open', exact: true });
+          await expect(filesRow).toBeVisible();
+          const openFiles = filesRow.getByRole('button', { name: 'Open', exact: true });
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByText('Updated', { exact: true })).toHaveCount(0);
           const statusReply = page.waitForResponse(response => response.url() === callUrl && isStatusCall(response.request()));
@@ -878,7 +884,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
           const statusResponse = await statusReply;
           expect(statusResponse.ok(), await statusResponse.text()).toBe(true);
           await expect(storeRow.getByText('Updated', { exact: true })).toBeVisible({ timeout: 15_000 });
-          await expect(filesEntry.getByText('Status needs verification', { exact: true })).toBeVisible();
+          await expect(filesRow.getByText('Status needs verification', { exact: true })).toBeVisible();
           if (url === appsUrl) await expect(openFiles).toBeEnabled();
           await expect(storeRow.getByRole('link', { name: 'Review approval' })).toHaveCount(0);
         } finally {
@@ -1017,14 +1023,26 @@ test('[WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store
     await instance.prepareReleases({ store: storeRoot, files: resolve(workspace, 'chrona-module-files') });
     await initialize(instance);
     const web = await install(instance, 'web');
-    await install(instance, 'store');
-    await install(instance, 'files');
+    const storeId = await install(instance, 'store');
+    const filesId = await install(instance, 'files');
     await startBrowser(instance, web, page);
     const appsUrl = `${instance.origin}/apps`;
     const catalog = await Bun.file(join(instance.root, 'external/store/catalog.json')).json();
     const registrationUrl = `${instance.origin}/api/web/pages/files/main`;
     await expect.poll(async () => (await page.request.get(registrationUrl)).status()).toBe(200);
     const filesRegistration = await (await page.request.get(registrationUrl)).json();
+    const db = new Database(join(instance.dataDir, 'platform/data', storeId, 'official-material.sqlite'));
+    const target = 'a'.repeat(40);
+    db.query('INSERT INTO git_checks VALUES (?, ?, ?)').run(filesId, filesRegistration.hash, JSON.stringify({ latestCommit: target, update: 'available' }));
+    db.query(`INSERT INTO git_submissions VALUES ('failed-update', 'previous', 'files', ?, 'main', ?, ?, ?, 'fixture', ?, NULL)`)
+      .run(catalog.applications.files.repository, target, filesId, filesRegistration.hash,
+        JSON.stringify({ state: 'rejected', approvalId: null, member: { moduleId: filesId, hash: 'b'.repeat(64) } }));
+    db.close();
+    page.on('response', async response => {
+      if (!response.ok() && response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.catalog') {
+        console.error('Catalog request failed', response.status(), await response.text().catch(() => 'No response body'));
+      }
+    });
     const card = (title: string) => page.getByRole('region', { name: title, exact: true });
     const storeCard = page.locator('main a[href="/p/store/main"]');
     for (const language of ['en', 'zh-CN']) {
@@ -1057,6 +1075,16 @@ test('[WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store
           await expect(panel.getByRole('searchbox', { name: zh ? '搜索应用' : 'Search apps' })).toBeVisible();
           const cards = panel.locator('.chrona-page-grid > section');
           await expect(cards).toHaveCount(Object.keys(catalog.applications).length);
+          await expect(card('Antigravity').getByRole('button', { name: zh ? '安装 Antigravity' : 'Install Antigravity' })).toBeEnabled();
+          const failed = card(zh ? catalog.applications.files.titleZh : catalog.applications.files.title);
+          await expect(failed.getByText(zh ? '构建或检查失败' : 'Build or validation failed')).toBeVisible();
+          await expect(failed.locator('a[href*="approval="]')).toHaveCount(0);
+          if (viewport.width === 390) {
+            await failed.getByRole('button', { name: zh ? '详情' : 'Details' }).click();
+            const dialog = page.getByRole('dialog');
+            await expect(dialog.getByText(zh ? /未生成审批/ : /No approval was created/)).toBeVisible();
+            await dialog.getByRole('button', { name: zh ? '关闭' : 'Close', exact: true }).click();
+          }
           const [first, second] = await cards.evaluateAll(elements => elements.slice(0, 2).map(element => element.getBoundingClientRect().toJSON()));
           if (viewport.width === 390) {
             expect(second.x).toBe(first.x);

@@ -3,7 +3,6 @@
   "applications": {
     "antigravity": {
       "repository": "https://github.com/chrona-core/chrona-module-antigravity",
-      "private": true,
       "title": "Antigravity",
       "titleZh": "Antigravity",
       "description": "通过本机 Antigravity CLI 运行对话。",
