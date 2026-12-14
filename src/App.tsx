@@ -137,8 +137,8 @@ export default defineChronaPage(function AppStore() {
   const publishTitle = t('Publish to GitHub', '上传到 GitHub');
   const publicationTitle = publishing?.update === 'ahead' ? pushTitle : publishTitle;
   const publicationAction = (item: Offer) => item.source === 'local' ? publishTitle
-    : item.update === 'ahead' && (item.source === 'github-private' || item.source === 'github-public') ? pushTitle : undefined;
-  const sourceLabels = { official: t('Official', '官方'), 'github-private': t('GitHub · Private', 'GitHub · 私有'),
+    : item.update === 'ahead' && (item.source === 'github-private' || item.source === 'github-public' || item.source === 'github') ? pushTitle : undefined;
+  const sourceLabels = { github: 'GitHub', official: t('Official', '官方'), 'github-private': t('GitHub · Private', 'GitHub · 私有'),
     'github-public': t('GitHub · Public', 'GitHub · 公开'), 'github-auth': t('GitHub · Access required', 'GitHub · 需授权'),
     remote: t('Custom remote', '自定义远程'), local: t('Local only', '仅本地') };
   const uninstall = useModuleMutation<{ approvalId: string }>('uninstall');
@@ -155,12 +155,13 @@ export default defineChronaPage(function AppStore() {
       const { data } = await catalog.refetch();
       const installed = data?.items.filter(item => item.activeHash) ?? [];
       const failures: string[] = [];
-      for (let index = 0; index < installed.length; index += 4) {
-        await Promise.all(installed.slice(index, index + 4).map(async item => {
+      const pending = installed.values();
+      await Promise.all(Array.from({ length: Math.min(8, installed.length) }, async () => {
+        for (const item of pending) {
           try { await host.call('check-update', { name: item.name }); }
           catch (error) { console.error('Store update check failed', item.name, error); failures.push(item.name); }
-        }));
-      }
+        }
+      }));
       setCheckFailures(failures);
       await refreshCatalog();
     } finally { setCheckingUpdates(false); }

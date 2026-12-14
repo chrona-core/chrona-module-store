@@ -4,7 +4,7 @@ import { chrona, ModelError } from 'chrona';
 import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, readCommitNotes, workspaceState } from './repository';
 import { admit, confirmActivatedMigration, db, migrationsFromWorkspaceHead, observe, requests, type Receipt, type Target } from './submissions';
 import { commitId, type HistoryMigration, type Offer, type Release, type Workspace } from './catalog';
-import { privateGitToken } from './access';
+import { githubUrl, privateGitToken } from './access';
 
 export type App = { name: string; id: string; activeHash: string | null; status: string; description?: string };
 export type ActiveApp = App & { activeHash: string };
@@ -163,14 +163,25 @@ export function failedCheck(app: ActiveApp, error: unknown, workspace?: Workspac
   return saveCheck(app, { update: 'check_failed', workspace, source, updateError: message.slice(0, 500) });
 }
 
-export async function checkUpdate(release: Release, app: ActiveApp, source?: Offer['source']): Promise<Check> {
+export async function checkUpdate(release: Release, app: ActiveApp, source?: Offer['source'],
+  resolved?: { workspace?: Workspace; discoveredHead?: string }): Promise<Check> {
   let result: Check;
-  let workspace: Workspace | undefined;
+  let workspace = resolved?.workspace;
   try {
-    workspace = await openWorkspace(release, app);
+    workspace ??= await openWorkspace(release, app);
+    if (release.custom && !source) {
+      const url = workspace.upstream.url;
+      source = !url ? 'local' : githubUrl(url) ? 'github' : 'remote';
+      if (source === 'github') {
+        const saved = savedCheck.get(app.id);
+        const previous: Check | undefined = saved && JSON.parse(saved.result);
+        if (previous?.workspace?.upstream.url === url && (previous.source === 'github-public' || previous.source === 'github-private')) source = previous.source;
+        else if (url === release.repository && release.visibility) source = release.visibility;
+      }
+    }
     if (!workspace.upstream.url) result = { update: 'unchecked', workspace };
     else {
-      const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
+      const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release, resolved?.discoveredHead);
       result = await inspect(release, app, workspace, latestCommit);
     }
   } catch (error) {

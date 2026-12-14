@@ -544,7 +544,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     const providerRemotes = providers.map(({ directory, repository }) => `-c "url.file://${directory}.insteadOf=${repository}"`).join(' ');
     await Bun.write(join(instance.root, 'bin/git'), `#!/bin/sh
 case " $* " in
-  *" fetch "*" ${privateRepository} "*)
+  *" fetch "*" ${privateRepository} "*|*" ls-remote "*" ${privateRepository} "*)
     [ "$CHRONA_STORE_AUTHORIZATION" = '${fixtureAuthorization}' ] || exit 71
     case " $* " in
       *" --config-env=http.${privateRepository}.extraHeader=CHRONA_STORE_AUTHORIZATION "*) ;;

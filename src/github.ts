@@ -79,6 +79,13 @@ export async function previewGitHub(input: string, expected?: string): Promise<R
     });
     if (expected && expected !== commit) throw new ModelError('conflict', 'GitHub HEAD changed. Preview the repository again.');
     const release: Release = { name: '', title: '', description: '', category: 'GitHub', categoryZh: 'GitHub', commit, branch, repository: repo.url, custom: true, requires: [] };
+    if (!token) release.visibility = 'github-public';
+    else if (expected) {
+      const kind = await githubVisibility(repo.url).catch(error => {
+        console.error(JSON.stringify({ component: 'store', event: 'visibility_unavailable', error: String(error) }));
+      });
+      if (kind === 'github-private' || kind === 'github-public') release.visibility = kind;
+    }
     const source = join(stage, 'source');
     await mkdir(source);
     await fetchInstall(source, release, commit);

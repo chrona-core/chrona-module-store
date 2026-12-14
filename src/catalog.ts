@@ -14,6 +14,7 @@ export type Release = {
   historyMigration?: HistoryMigration;
   private?: true;
   custom?: boolean;
+  visibility?: 'github-private' | 'github-public';
   branch?: string;
   unavailable?: string;
   unavailableEn?: string;
@@ -37,7 +38,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   latestCommit?: string;
   officialUrl?: string;
   workspace?: Workspace;
-  source?: 'official' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
+  source?: 'official' | 'github' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
   runtimeStatus?: string;
   retryReceiptId?: string;
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };

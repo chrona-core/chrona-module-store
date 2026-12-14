@@ -3,7 +3,7 @@ import { cp, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
-import { commitId, readCatalog, type HistoryMigration, type Offer, type Release } from './src/catalog';
+import { commitId, readCatalog, type HistoryMigration, type Offer, type Release, type Workspace } from './src/catalog';
 import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
@@ -265,18 +265,27 @@ async function catalogOffer(release: Release, apps: App[]) {
   }
 }
 
-async function resolveCustom(app: App, known?: Release, discoverBranch = false) {
-  if (known || !app.activeHash) return known ?? customRelease(app);
-  const bare = customRelease(app);
-  const workspace = await openWorkspace(bare, { ...app, activeHash: app.activeHash }, false);
-  const remote = await workspaceRemote(workspace.repository) ?? publishedRemote(app.id);
+async function resolveCustom(app: App, known?: Release, discoverBranch = false): Promise<{
+  release: Release; workspace?: Workspace; discoveredHead?: string;
+}> {
+  if (known || !app.activeHash) return { release: known ?? customRelease(app) };
+  const workspace = await openWorkspace(customRelease(app), { ...app, activeHash: app.activeHash }, false);
+  const remote = workspace.origin === 'host' ? workspace.upstream : await workspaceRemote(workspace.repository) ?? publishedRemote(app.id);
   const release = customRelease(app, remote);
+  let discoveredHead: string | undefined;
   if (discoverBranch && release.repository && !release.branch) {
     const stage = await mkdtemp(join(chrona.paths.content, 'store-remote-'));
-    try { release.branch = (await inspectRemote(stage, release.repository, await releaseToken(release))).branch; }
-    finally { await rm(stage, { recursive: true, force: true }); }
+    try {
+      const head = await inspectRemote(stage, release.repository, await releaseToken(release));
+      release.branch = head.branch;
+      discoveredHead = head.commit;
+    } finally { await rm(stage, { recursive: true, force: true }); }
   }
-  return release;
+  if (release.repository && !workspace.origin) {
+    workspace.upstream = { url: release.repository, branch: release.branch ?? 'main' };
+    workspace.origin = 'configured';
+  }
+  return { release, workspace, discoveredHead };
 }
 
 const storeTools = ['catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
@@ -370,16 +379,14 @@ on('tool', async event => {
     if (event.id === 'check-update') {
       if (!installedApp?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');
       const app = { ...installedApp, activeHash: installedApp.activeHash };
-      let release: Release, source: Offer['source'];
       try {
-        release = official ?? await resolveCustom(app, known, true);
-        if (release.custom) source = release.repository ? await githubVisibility(release.repository) : 'local';
+        const resolved = await resolveCustom(app, official ?? known, true);
+        return { result: await checkUpdate(resolved.release, app, undefined, resolved) };
       } catch (error) {
         return { result: failedCheck(app, error) };
       }
-      return { result: await checkUpdate(release, app, source) };
     }
-    const pinned = official ?? await resolveCustom(installedApp!, known, ['update', 'preview-publish', 'publish'].includes(event.id));
+    const pinned = official ?? (await resolveCustom(installedApp!, known, ['update', 'preview-publish', 'publish'].includes(event.id))).release;
     if (event.id === 'install' || event.id === 'update') {
       const { commit } = event.args;
       if (typeof commit !== 'string' || !commitId.test(commit) || event.id === 'install' && commit !== pinned.commit) {

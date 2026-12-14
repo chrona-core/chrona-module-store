@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import type { Comparison, Release, Upstream } from './catalog';
+import { commitId, type Comparison, type Release, type Upstream } from './catalog';
 import { releaseToken } from './access';
 
 const disabled = process.platform === 'win32' ? 'NUL' : '/dev/null';
@@ -116,20 +116,27 @@ export async function findOfficialMaterial(directory: string, release: Release, 
   }
 }
 
-export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream, release: Release) {
+export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream, release: Release, discoveredHead?: string) {
   const token = await releaseToken(release, url);
   const directory = await mkdtemp(join(content, 'store-refs-'));
   try {
     // Network Git uses a clean config while negotiating against the app's existing objects.
     await initBare(directory, sourceCommit);
+    const ref = `refs/heads/${branch}`;
+    await git(directory, ['check-ref-format', ref]);
+    const auth = token ? { url, token } : undefined;
+    const head = discoveredHead ?? (await git(directory, ['ls-remote', '--refs', '--exit-code', url, ref], { auth })).output
+      .split('\n').find(line => line.endsWith(`\t${ref}`))?.split('\t')[0];
+    if (!head || !commitId.test(head)) throw new Error('Could not resolve the upstream Git branch');
+    if (head === sourceCommit) return head;
+    const { output: previous } = await git(repository, ['for-each-ref', '--format=%(objectname)', storeHead]);
+    if (head === previous.trim()) return head;
     const { output: objectPath } = await git(repository, ['rev-parse', '--git-path', 'objects']);
     const options = { objects: resolve(repository, objectPath.trimEnd()) };
-    const { output: previous } = await git(repository, ['for-each-ref', '--format=%(objectname)', storeHead]);
-    await git(directory, ['check-ref-format', `refs/heads/${branch}`]);
     await git(directory, ['update-ref', 'refs/heads/installed', sourceCommit], options);
     if (previous.trim()) await git(directory, ['update-ref', storeHead, previous.trim()], options);
-    await git(directory, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', url, `+refs/heads/${branch}:${storeHead}`],
-      { ...options, auth: token ? { url, token } : undefined });
+    await git(directory, ['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', url, `+${ref}:${storeHead}`],
+      { ...options, auth });
     const commit = (await git(directory, ['rev-parse', '--verify', `${storeHead}^{commit}`], options)).output.trim();
     await git(repository, ['update-ref', storeHead, commit]);
     return commit;
