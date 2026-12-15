@@ -8,6 +8,7 @@ import {
   defineChronaPage, useConfirmation, useLocale, useModuleHost, useModuleMutation, useModuleQuery,
 } from '@chrona/web-ui';
 import type { Comparison, Offer, Publication, Release, UpdateNotes, Workspace } from './catalog';
+import { KernelUpdate } from './KernelUpdate';
 import { storeIcons } from './icons';
 
 type UpdateTarget = { name: string; moduleId: string; activeHash: string; commit: string };
@@ -328,6 +329,7 @@ export default defineChronaPage(function AppStore() {
       filters={filters}
     />}
 
+    {!library && <KernelUpdate />}
     {catalog.isPending && <div aria-busy="true" aria-label={t('Loading catalog…', '正在读取目录…')}>
       <PageGrid columns="equal">
         {[0, 1, 2, 3, 4, 5].map(slot => <div key={slot} className="store-skeleton-card">

@@ -10,6 +10,7 @@
     "module.json",
     "package.json",
     "src/App.tsx",
+    "src/KernelUpdate.tsx",
     "src/access.ts",
     "src/catalog.ts",
     "src/github.ts",
@@ -23,7 +24,7 @@
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "073ab86f91001a08daf018583196e688685ed89836c30f2de8f3c0bf86d49ab0"
+      "sha256": "c8ad966ba12eb8ac22309777904463a5d58597cb085cd3ef8ea0ea88f49f0015"
     },
     {
       "path": "dist/page.css",

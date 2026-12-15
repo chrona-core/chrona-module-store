@@ -288,7 +288,7 @@ async function resolveCustom(app: App, known?: Release, discoverBranch = false):
   return { release, workspace, discoveredHead };
 }
 
-const storeTools = ['catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
+const storeTools = ['kernel-update', 'catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
   'preview-github', 'install-github', 'preview-publish', 'publish'];
 
 on('activated', async () => {
@@ -312,6 +312,14 @@ on('tool', async event => {
   // Web's authenticated owner routes use the identity of the approved Web application.
   if (caller?.kind !== 'owner' && !(caller?.kind === 'module' && caller.moduleId === chrona.dependencies.web)) {
     throw new ModelError('forbidden', 'App Store actions require the owner or the registered Web app');
+  }
+  if (event.id === 'kernel-update') {
+    const { action, digest } = event.args;
+    if (action === 'check' || action === 'status' || action === 'cancel') return { result: await chrona.call('settings.kernel-update', { action }) };
+    if ((action === 'apply' || action === 'download') && typeof digest === 'string') {
+      return { result: await chrona.call('settings.kernel-update', { action, digest }) };
+    }
+    throw new ModelError('invalid', 'Select an exact kernel release');
   }
   const catalog = await releases().catch(error => {
     console.error(JSON.stringify({ component: 'store', event: 'catalog_read_failed', error: String(error) }));

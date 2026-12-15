@@ -8,6 +8,7 @@
   "admin": true,
   "uses": [
     "web.page-set",
+    "settings.kernel-update",
     "modules.list",
     "modules.submit",
     "modules.receipt",
@@ -32,6 +33,8 @@
     "schema": 1
   },
   "tools": [
+    { "name": "kernel-update", "description": "Review and confirm the checked Chrona kernel build", "visibility": ["owner"], "agentCallable": false,
+      "parameters": { "type": "object", "properties": { "action": { "type": "string", "enum": ["status", "check", "download", "apply", "cancel"] }, "digest": { "type": "string" } }, "required": ["action"] }, "output": { "type": "object" } },
     { "name": "settings", "description": "Configure GitHub credentials", "visibility": ["owner"], "agentCallable": false,
       "parameters": { "type": "object", "properties": { "action": { "type": "string", "enum": ["read", "save"] }, "input": { "type": "object", "properties": {} } } }, "output": { "type": "object" } },
     { "name": "preview-github", "description": "Inspect the exact default GitHub commit and module", "visibility": ["owner"], "agentCallable": false, "readOnly": true,
