@@ -24,18 +24,18 @@
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "c8ad966ba12eb8ac22309777904463a5d58597cb085cd3ef8ea0ea88f49f0015"
+      "sha256": "f6bdac603f72279356ddf789adad11dded252ba287155c88ba1ce845191b9dab"
     },
     {
       "path": "dist/page.css",
-      "sha256": "72f708ae261f02d894f6e55807447c02cafec2cc52931d0a6ed84da86a107acb"
+      "sha256": "2b9a5e368df1f7cd53f2a88a24c078bd343f7034a7730497cbe266891fd8ecea"
     }
   ],
   "build": {
     "commands": [
       "bun build.ts"
     ],
-    "toolchain": "Bun 1.4.4",
+    "toolchain": "Bun 1.4.5",
     "target": "browser"
   }
 }

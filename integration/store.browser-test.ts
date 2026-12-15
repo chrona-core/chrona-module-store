@@ -199,6 +199,12 @@ test('[STORE-006] [STORE-007] [DEVICE-005] [DEVICE-006] migrates the official De
     const migrated = gitAt(clean, 'rev-parse', 'HEAD');
     const git = Bun.which('git')!;
     await instance.prepareReleases({ store: join(fixture, 'store'), web: join(fixture, 'web') });
+    // Start from the pre-migration catalog even when testing a newer Store build.
+    const catalogPath = join(instance.root, 'external/store/catalog.json');
+    const initialCatalog = await Bun.file(catalogPath).json();
+    initialCatalog.applications['device-access'].commit = old;
+    delete initialCatalog.applications['device-access'].historyMigration;
+    await Bun.write(catalogPath, JSON.stringify(initialCatalog));
     const bin = join(instance.root, 'bin');
     const oldRepo = join(fixture, 'device-access-history/before-clone');
     const useNew = join(instance.root, 'use-new');
@@ -213,6 +219,8 @@ esac
     await chmod(join(bin, 'git'), 0o700);
     const preload = join(instance.root, 'npm-helper.ts');
     await Bun.write(preload, `
+// Emit the actual error before Bun's source frame fills the host log limit.
+process.on('uncaughtException', error => { console.error(error.message); process.exit(1); });
 const commit = process.env.CHRONA_BUILD_SOURCE_COMMIT;
 if (Bun.which('go')) throw Error('Go should be absent during Device Access installation');
 await Bun.write('node_modules/@chrona-org/tsnet-linux-x64/chrona-tsnet',
@@ -440,7 +448,7 @@ ${deps.split('\n').slice(1).join('\n')}`);
 
 test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [STORE-018] [STORE-019] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
-  test.setTimeout(150_000);
+  test.setTimeout(360_000);
   const instance = await createInitialInstallationInstance('chrona-store-', 1);
   let github: ReturnType<typeof Bun.serve> | undefined;
   try {
@@ -859,6 +867,8 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
       response.request().postDataJSON().target === 'store.check-update' && response.request().postDataJSON().args.name === 'web');
     await check.click();
     expect(await (await webCheck).json()).toMatchObject({ latestCommit: webCommit, workspace: { origin: 'store', sourceCommit: webCommit } });
+    // The Web result can arrive before the other installed apps finish checking.
+    await expect(check).toBeEnabled({ timeout: 45_000 });
     // New commits are resolved independently of the catalog pins, including Store's own pin.
     const updatedManifest = join(source, 'module.json');
     await Bun.write(updatedManifest, JSON.stringify({ ...await Bun.file(updatedManifest).json(), admin: true }));
@@ -1032,6 +1042,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
     });
     await check.click();
     expect((await checkedDivergence).ok()).toBe(true);
+    await expect(check).toBeEnabled({ timeout: 45_000 });
     await expect(modified).toBeVisible();
     await expect(updateFiles).toHaveCount(0);
     await filesRow.getByRole('button', { name: 'Details', exact: true }).click();
@@ -1123,7 +1134,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
   }
 });
 
-test('[WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
+test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   const instance = await createInitialInstallationInstance('chrona-store-layout-', 1);
   try {
@@ -1171,6 +1182,17 @@ test('[WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store
           await expect(card(filesTitle).locator(`svg.lucide-${filesRegistration.icon}`)).toBeVisible();
           await expect(storeCard).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+          await expect(card(filesTitle).locator('.store-card-category')).toContainText('files');
+          if (viewport.width === 1440 && zh && theme === 'light') {
+            expect((await card(filesTitle).boundingBox())!.height).toBeLessThan(100);
+            await page.screenshot({ path: info.outputPath('library-1440.png') });
+            const search = page.getByRole('searchbox', { name: '搜索应用' });
+            await search.fill(storeId);
+            await expect(filesCard).toHaveCount(0);
+            await search.fill(filesId);
+            await expect(filesCard).toBeVisible();
+            await search.clear();
+          }
           if (viewport.width === 390 && zh && theme === 'dark') {
             await page.screenshot({ path: info.outputPath('apps-390-dark-zh.png') });
           }

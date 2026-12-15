@@ -97,8 +97,11 @@ export default defineChronaPage(function AppStore() {
   const launchers = (host.props.launchers ?? []) as { module: string; id: string; title: string; description?: string; icon?: string }[];
   const [pageFilter, setPageFilter] = useState('all');
   const launchersByModule = useMemo(() => {
-    const byModule = new Map<string, typeof launchers[number]>();
-    for (const page of launchers) if (!byModule.has(page.module)) byModule.set(page.module, page);
+    const byModule = new Map<string, typeof launchers[number] | undefined>();
+    for (const page of launchers) {
+      if (page.id === 'main' || !byModule.has(page.module)) byModule.set(page.module, page);
+      else if (byModule.get(page.module)?.id !== 'main') byModule.set(page.module, undefined);
+    }
     return byModule;
   }, [launchers]);
   const [url, setUrl] = useState<string>();
@@ -221,13 +224,13 @@ export default defineChronaPage(function AppStore() {
   const resetFilters = () => { setSearch(''); setSelectedCategory('all'); setStatusFilter('all'); setPageFilter('all'); };
   const items = allItems.filter(item => {
     const launcher = library ? launchersByModule.get(item.name) : undefined;
-    if (library && pageFilter !== 'all' && (pageFilter === 'pages') !== Boolean(launcher)) return false;
+    if (library && pageFilter !== 'all' && (pageFilter === 'pages') !== launchersByModule.has(item.name)) return false;
     if (selectedCategory !== 'all' && item.category !== selectedCategory) return false;
     if (statusFilter === 'installed' && item.status !== 'installed' && item.status !== 'inactive') return false;
     if (statusFilter === 'available' && item.status !== 'available') return false;
     if (statusFilter === 'updates' && item.update !== 'available') return false;
     if (!term) return true;
-    return [launcher?.title, launcher?.description, item.title, item.titleZh, item.name, item.description, item.descriptionEn, item.category, item.categoryZh]
+    return [launcher?.title, launcher?.description, item.removableModuleId, item.title, item.titleZh, item.name, item.description, item.descriptionEn, item.category, item.categoryZh]
       .some(text => text?.toLocaleLowerCase().includes(term));
   });
 
@@ -297,7 +300,7 @@ export default defineChronaPage(function AppStore() {
     searchValue={search}
     onSearchChange={setSearch}
     searchLabel={t('Search apps', '搜索应用')}
-    searchPlaceholder={t('Name, category, or description', '名称、分类或简介')}
+    searchPlaceholder={library ? t('Name, module ID, or description', '名称、模块 ID 或简介') : t('Name, category, or description', '名称、分类或简介')}
     onReset={hasFilters ? resetFilters : undefined}
     meta={catalog.data ? t(`${items.length} of ${allItems.length} apps`, `显示 ${items.length} / ${allItems.length} 个应用`) : undefined}
   >
@@ -352,7 +355,7 @@ export default defineChronaPage(function AppStore() {
     {install.error && <StatusBanner tone="danger" title={t('Could not complete the installation request.', '未能完成安装请求。')}>{install.error.message}</StatusBanner>}
     {uninstall.error && <StatusBanner tone="danger" title={t('Could not complete the uninstall request.', '未能完成卸载请求。')}>{uninstall.error.message}</StatusBanner>}
 
-    {catalog.data && (items.length ? <PageGrid columns="equal">{items.map(item => {
+    {catalog.data && (items.length ? <div className={library ? 'store-library' : 'store-catalog'}><PageGrid columns="equal">{items.map(item => {
       const launcher = library ? launchersByModule.get(item.name) : undefined;
       const busy = (install.isPending && install.variables?.name === item.name) || (update.isPending && update.variables?.name === item.name);
       const description = launcher?.description ?? (zh ? item.description : item.descriptionEn ?? item.description);
@@ -414,7 +417,7 @@ export default defineChronaPage(function AppStore() {
         idPrefix={idPrefix}
         item={launcher ? { ...item, icon: launcher.icon ?? item.icon } : item}
         title={title}
-        category={category}
+        category={library ? [title !== item.name && item.name, category, !launchersByModule.has(item.name) && t('No app page', '无独立页面')].filter(Boolean).join(' · ') : category}
         description={description}
         badge={<>{library && <Badge variant="neutral">{item.source ? sourceLabels[item.source] : t('Source unchecked', '尚未检查来源')}</Badge>}
           {library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
@@ -424,7 +427,7 @@ export default defineChronaPage(function AppStore() {
         approvalId={approvalId}
         t={t}
       />;
-    })}</PageGrid> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : library ? t('No installed apps.', '暂无已安装应用。') : t('No official apps.', '暂无官方应用。')}
+    })}</PageGrid></div> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : library ? t('No installed apps.', '暂无已安装应用。') : t('No official apps.', '暂无官方应用。')}
       action={hasFilters ? <Button size="xs" variant="outline" onClick={resetFilters}>{t('Reset filters', '重置筛选')}</Button> : undefined} />)}
 
     {url !== undefined && <Dialog open title={t('Install from Git URL', '从 Git URL 安装')} closeLabel={t('Cancel', '取消')} onClose={() => setUrl(undefined)}>
