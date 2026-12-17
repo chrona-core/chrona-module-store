@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { test, expect, viewports } from '../../chrona-module-web/browser-test.fixture';
 
-test('[STORE-021] [WEB-069] check exact build confirmation, cancellation and source settings', async ({ context }) => {
+test('[STORE-023] [STORE-021] [WEB-069] check exact build confirmation, cancellation and source settings', async ({ context }) => {
   const web = resolve(import.meta.dir, '../../chrona-module-web');
   const bundle = await Bun.build({ entrypoints: [resolve(import.meta.dir, 'kernel-update.fixture.tsx')], target: 'browser',
     minify: true, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'shared-react', setup(builder) {
@@ -33,7 +33,7 @@ test('[STORE-021] [WEB-069] check exact build confirmation, cancellation and sou
       await dialog.getByRole('button', { name: zh ? '取消' : 'Cancel' }).click();
       await page.locator('#store').getByRole('button', { name: install }).click();
       await dialog.getByRole('button', { name: install }).click();
-      await expect(page.locator('#store')).toContainText(zh ? '等待当前任务' : 'Waiting for tasks');
+      await expect(page.locator('#store')).toContainText(zh ? '等待请求和文件传输结束' : 'Waiting for requests and transfers');
       await page.locator('#store').getByRole('button', { name: zh ? '取消更新' : 'Cancel' }).click();
       await expect(page.locator('#store')).toContainText(zh ? '等待安装' : 'Ready to install');
       await page.getByLabel(zh ? '更新源地址' : 'Source URL').fill('http://nikki:9000/');

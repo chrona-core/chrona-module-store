@@ -1134,7 +1134,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
   }
 });
 
-test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
+test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   const instance = await createInitialInstallationInstance('chrona-store-layout-', 1);
   try {
@@ -1182,6 +1182,8 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] renders the installed launcher
           await expect(card(filesTitle).locator(`svg.lucide-${filesRegistration.icon}`)).toBeVisible();
           await expect(storeCard).toHaveCount(0);
           expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+          const diagnostics = `a[href="/modules/${filesId}?tab=tools"]`;
+          await expect(card(filesTitle).locator(diagnostics)).toBeVisible();
           await expect(card(filesTitle).locator('.store-card-category')).toContainText('files');
           if (viewport.width === 1440 && zh && theme === 'light') {
             expect((await card(filesTitle).boundingBox())!.height).toBeLessThan(100);
@@ -1207,6 +1209,7 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] renders the installed launcher
           await expect(card('Antigravity').getByRole('button', { name: zh ? '安装 Antigravity' : 'Install Antigravity' })).toBeEnabled();
           const failed = card(zh ? catalog.applications.files.titleZh : catalog.applications.files.title);
           await expect(failed.getByText(zh ? '构建或检查失败' : 'Build or validation failed')).toBeVisible();
+          await expect(failed.locator(diagnostics)).toBeVisible();
           await expect(failed.locator('a[href*="approval="]')).toHaveCount(0);
           if (viewport.width === 390) {
             await failed.getByRole('button', { name: zh ? '详情' : 'Details' }).click();

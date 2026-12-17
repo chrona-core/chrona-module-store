@@ -180,10 +180,14 @@
 }
 
 .store-card-badge {
-  flex: none;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  gap: 4px;
   display: flex;
   align-items: center;
 }
+
+.store-card-badge > a, .store-card-badge .ui-badge { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 
 .store-card-desc {
   margin: 0;

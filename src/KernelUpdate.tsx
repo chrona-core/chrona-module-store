@@ -4,7 +4,7 @@ import { Button, ItemRow, SectionPanel, StatusBanner, useConfirmation, useLocale
 type Build = { version: string; digest: string; commit: string | null; modified: boolean };
 type Status = {
   current: Build; preferences: { source: string }; candidate: (Build & { size: number; notes: string; publishedAt: string }) | null;
-  phase: string; received: number; error: string | null;
+  phase: string; waitingFor?: 'http' | 'tasks' | 'database'; received: number; error: string | null;
 };
 const pending = ['checking', 'downloading', 'waiting', 'switching'];
 export function KernelUpdate() {
@@ -43,7 +43,9 @@ export function KernelUpdate() {
     idle: t('Check for a newer build', '可检查新版本'), current: t('Up to date', '已是最新版本'),
     checking: t('Checking…', '正在检查…'), downloading: t('Downloading and verifying…', '正在下载并验证…'),
     available: t('Update available', '有可用更新'), ready: t('Ready to install', '已下载，等待安装'),
-    waiting: t('Waiting for tasks to finish', '等待当前任务结束后自动切换'), switching: t('Restarting…', '正在重启…'),
+    waiting: state?.waitingFor === 'http' ? t('Waiting for requests and transfers to finish', '等待请求和文件传输结束')
+      : state?.waitingFor === 'database' ? t('Waiting for calls and writes to settle', '等待调用和写入完成')
+      : t('Waiting for tasks to finish', '等待当前任务结束后自动切换'), switching: t('Restarting…', '正在重启…'),
     updated: t('Update installed', '更新已生效'), unsupported: t('Managed externally', '由外部管理'), failed: t('Update failed', '更新失败'),
   };
   async function install() {

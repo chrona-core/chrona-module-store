@@ -15,7 +15,7 @@ const host = { async call(tool: string, args: { action: string; digest?: string 
     state.phase = 'waiting';
   }
   if (args.action === 'cancel') state.phase = 'ready';
-  return { ...state };
+  return { ...state, ...(state.phase === 'waiting' && { waitingFor: 'http' }) };
 } } as unknown as ModuleHost;
 createRoot(document.getElementById('store')!).render(<ModuleHostProvider value={host}><ConfirmationProvider><KernelUpdate /></ConfirmationProvider></ModuleHostProvider>);
 mountSystem(document.getElementById('settings')!, { name: 'settings' }, {

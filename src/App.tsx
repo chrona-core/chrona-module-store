@@ -94,6 +94,7 @@ export default defineChronaPage(function AppStore() {
   const host = useModuleHost();
   const embedded = host.props?.embedded === true;
   const library = host.props.library === true;
+  const snapshots = host.props.appStatuses as { name: string; id: string; hash?: string; label: string; problem: boolean }[] | undefined;
   const launchers = (host.props.launchers ?? []) as { module: string; id: string; title: string; description?: string; icon?: string }[];
   const [pageFilter, setPageFilter] = useState('all');
   const launchersByModule = useMemo(() => {
@@ -198,7 +199,7 @@ export default defineChronaPage(function AppStore() {
     const byName = new Map(statuses.data?.items.map(item => [item.name, item]));
     return (catalog.data?.items ?? []).map(item => {
       const details = byName.get(item.name);
-      if (details && details.activeHash === item.activeHash && details.removableModuleId === item.removableModuleId &&
+      if (details && details.installed?.id === item.installed?.id && details.installed?.hash === item.installed?.hash && details.activeHash === item.activeHash && details.removableModuleId === item.removableModuleId &&
         details.runtimeStatus === item.runtimeStatus && details.commit === item.commit) return details;
       if (!statuses.isError) return item;
       return item.activeHash ? { ...item, update: 'unconfirmed' } as const : { ...item, status: 'unconfirmed' } as const;
@@ -348,6 +349,7 @@ export default defineChronaPage(function AppStore() {
       </PageGrid>
     </div>}
 
+    {host.props.statusUnavailable === true && <StatusBanner tone="warning" title={t('Could not load app status', '状态读取失败')} />}
     {catalog.isError && <StatusBanner tone="danger" title={t('The official catalog is unavailable.', '无法读取官方应用目录。')} />}
     {checkingUpdates && <StatusBanner tone="info" title={t('Checking for updates…', '正在检查更新…')} />}
     {checkFailures.length > 0 && <StatusBanner tone="warning" title={t('Some update checks failed.', '部分应用检查更新失败。')}>{checkFailures.join(', ')}</StatusBanner>}
@@ -362,6 +364,7 @@ export default defineChronaPage(function AppStore() {
       const title = launcher?.title ?? (zh ? item.titleZh ?? item.title : item.title);
       const category = zh ? item.categoryZh ?? item.category : item.category;
       const removableModuleId = item.removableModuleId;
+      const snapshot = snapshots?.find(row => row.name === item.name && row.id === item.installed?.id && row.hash === item.installed?.hash);
       const removalApproval = uninstall.variables?.moduleId === removableModuleId ? uninstall.data?.approvalId : undefined;
       const approvalId = item.approvalId ?? removalApproval;
       const publishAction = library ? publicationAction(item) : undefined;
@@ -420,7 +423,9 @@ export default defineChronaPage(function AppStore() {
         category={library ? [title !== item.name && item.name, category, !launchersByModule.has(item.name) && t('No app page', '无独立页面')].filter(Boolean).join(' · ') : category}
         description={description}
         badge={<>{library && <Badge variant="neutral">{item.source ? sourceLabels[item.source] : t('Source unchecked', '尚未检查来源')}</Badge>}
-          {library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
+          {snapshot ? <a href={`/modules/${encodeURIComponent(snapshot.id)}?tab=tools`}>
+            <Badge variant={snapshot.problem ? 'warning' : 'neutral'}>{snapshot.label}</Badge>
+          </a> : library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
         action={primaryAction}
         onDetails={() => setDetails(item.name)}
         menu={menu}

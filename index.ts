@@ -110,6 +110,7 @@ function present(release: Release, apps: App[], submission: Submission = { key: 
   else if (unavailable) status = 'unavailable';
   return { name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
     runtimeStatus: app?.status,
+    ...(app?.activeHash && { installed: { id: app.id, hash: app.activeHash } }),
     ...(removableModuleId ? { removableModuleId, activeHash: app?.activeHash ?? undefined } : {}),
     ...(status === 'rejected' && !unavailable && app?.status === 'active' && !app.activeHash && request?.baseline === null &&
       receipt?.state === 'rejected' && receipt.member.moduleId === app.id && receipt.member.sourceCommit === commit
@@ -291,18 +292,18 @@ async function resolveCustom(app: App, known?: Release, discoverBranch = false):
 const storeTools = ['kernel-update', 'catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
   'preview-github', 'install-github', 'preview-publish', 'publish'];
 
-on('activated', async () => {
+on('register', async () => {
   const web = chrona.dependencies.web;
   if (!web) throw new Error('App Store requires Web');
   const assets = { javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(), css: await Bun.file(join(chrona.paths.module, 'dist/page.css')).text() };
   await chrona.call({ moduleId: web, tool: 'page-set' }, {
     id: 'main', title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),
     localizations: { 'zh-CN': { title: meta.titleZh, description: meta.description } },
-    layout: 'document', match: { slot: 'apps.tab' }, tools: storeTools, ...assets,
+    layout: 'document', match: { slot: 'apps.tab' }, props: { showAppStatus: true }, tools: storeTools, ...assets,
   });
   await chrona.call({ moduleId: web, tool: 'page-set' }, {
     id: 'library', title: 'My apps', localizations: { 'zh-CN': { title: '我的应用' } },
-    layout: 'document', match: { slot: 'apps.home' }, props: { library: true }, tools: storeTools, ...assets,
+    layout: 'document', match: { slot: 'apps.home' }, props: { library: true, showAppStatus: true }, tools: storeTools, ...assets,
   });
   return {};
 });

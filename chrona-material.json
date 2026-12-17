@@ -24,11 +24,11 @@
   "artifacts": [
     {
       "path": "dist/page.js",
-      "sha256": "f6bdac603f72279356ddf789adad11dded252ba287155c88ba1ce845191b9dab"
+      "sha256": "dda4b4c2a4b045ddcaee9bdc17b8fd6d0dc2435ee0b7a1f9c486a7a587808ac8"
     },
     {
       "path": "dist/page.css",
-      "sha256": "2b9a5e368df1f7cd53f2a88a24c078bd343f7034a7730497cbe266891fd8ecea"
+      "sha256": "3dcec3806d5bd5cbdbf8a65cc6d2266aa66c1af0c90e0b0d597de9207553dfc9"
     }
   ],
   "build": {
