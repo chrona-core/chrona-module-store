@@ -259,11 +259,24 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
 async function suggestOrder(items: Offer[]) {
   const candidates = items.flatMap(item => item.candidateContracts && !item.approvalId && item.status === 'installed' &&
     (item.update === 'available' || item.update === 'unavailable') ? [item.candidateContracts] : []);
-  if (candidates.length < 2 || candidates.length > 128) return;
-  const { plan } = await chrona.call('modules.compatibility', { candidates });
-  if (!plan) return;
+  if (candidates.length < 2) return;
+  const { plan } = candidates.length <= 128 ? await chrona.call('modules.compatibility', { candidates }) : {};
+  if (!plan) {
+    for (const item of items) if (item.update === 'available') item.updateBlocked = true;
+    return;
+  }
   for (const item of items) {
-    if (!item.candidateContracts || item.update !== 'unavailable') continue;
+    if (!item.candidateContracts) continue;
+    if (item.update === 'available') {
+      const order = plan.order.indexOf(item.name);
+      if (order >= 0 && !plan.prerequisites[item.name]?.length) item.updateOrder = order;
+      else {
+        item.updateBlocked = true;
+        item.updateError = plan.blocked.find(entry => entry.name === item.name)?.reasons.join(' ').slice(0, 450);
+      }
+      continue;
+    }
+    if (item.update !== 'unavailable') continue;
     const before = plan.prerequisites[item.name];
     const blocked = plan.blocked.find(entry => entry.name === item.name);
     if (before?.length) item.updateError = 'Update order / 更新顺序: ' + [...before, item.name].join(' → ');

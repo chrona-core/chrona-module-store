@@ -1,18 +1,20 @@
 import { resolve } from 'node:path';
 import { test, expect, viewports } from '../../chrona-module-web/browser-test.fixture';
 
-test('[STORE-023] [STORE-021] [WEB-069] check exact build confirmation, cancellation and source settings', async ({ context }) => {
+test('[STORE-025] [STORE-023] [STORE-021] [WEB-069] review app batches, stop on unknown receipts and confirm kernel updates separately', async ({ context }) => {
   const web = resolve(import.meta.dir, '../../chrona-module-web');
   const bundle = await Bun.build({ entrypoints: [resolve(import.meta.dir, 'kernel-update.fixture.tsx')], target: 'browser',
     minify: true, define: { 'process.env.NODE_ENV': '"production"' }, plugins: [{ name: 'shared-react', setup(builder) {
+      builder.onResolve({ filter: /^@tanstack\/react-query$/ }, ({ path }) => ({ path: Bun.resolveSync(path, web) }));
       builder.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({ path: Bun.resolveSync(path, web) }));
       builder.onResolve({ filter: /^@chrona\/web-ui$/ }, () => ({ path: resolve(web, 'sdk/index.ts') }));
     } }] });
   const script = await bundle.outputs[0]!.text();
+  const styles = await Bun.file(resolve(web, 'style.css')).text() + await Bun.file(resolve(import.meta.dir, '../dist/page.css')).text();
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === '/test.js') return new Response(script, { headers: { 'content-type': 'text/javascript' } });
-    if (path === '/style.css') return new Response(Bun.file(resolve(web, 'style.css')));
+    if (path === '/style.css') return new Response(styles, { headers: { 'content-type': 'text/css' } });
     return new Response('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><main id="store"></main><div id="settings"></div><script type="module" src="/test.js"></script>', { headers: { 'content-type': 'text/html' } });
   } });
   try {
@@ -26,6 +28,22 @@ test('[STORE-023] [STORE-021] [WEB-069] check exact build confirmation, cancella
         document.addEventListener('DOMContentLoaded', () => { document.documentElement.dataset.theme = theme; });
       }, { lang, theme });
       await page.goto(server.url.href);
+      const all = page.getByRole('button', { name: zh ? '一键更新' : 'Update all', exact: true });
+      await all.click();
+      const batch = page.getByRole('alertdialog');
+      await expect(batch).toContainText('Requires provider');
+      await expect(batch).toContainText('broken');
+      await expect(batch.getByRole('button', { name: zh ? '取消' : 'Cancel' })).toBeFocused();
+      expect(await batch.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expect(batch).toContainText(zh ? '等待审批' : 'Awaiting approval');
+      await expect(batch).toContainText(zh ? '可申请更新（3）' : 'Ready to request (3)');
+      await page.keyboard.press('Escape');
+      await expect(batch).toHaveCount(0);
+      expect(await page.locator('body').getAttribute('data-requests')).toBeNull();
+      await all.click();
+      await batch.getByRole('button', { name: zh ? '批量申请更新' : 'Request updates' }).click();
+      await expect(page.locator('#store')).toContainText(zh ? '尚未提交 · later' : 'Not requested · later');
+      await expect(page.locator('body')).toHaveAttribute('data-requests', 'web:' + '1'.repeat(40) + ',chat:' + '0'.repeat(40));
       const install = zh ? '空闲时安装' : 'Install when idle';
       await page.locator('#store').getByRole('button', { name: install }).click();
       const dialog = page.getByRole('alertdialog');

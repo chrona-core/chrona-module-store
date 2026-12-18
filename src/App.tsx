@@ -110,6 +110,9 @@ export default defineChronaPage(function AppStore() {
   const [repoName, setRepoName] = useState('');
   const [repoVisibility, setRepoVisibility] = useState('private');
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [batchUpdating, setBatchUpdating] = useState(false);
+  const [batchReview, setBatchReview] = useState<Offer[] | undefined>();
+  const [batchResult, setBatchResult] = useState<string[]>([]);
   const [checkFailures, setCheckFailures] = useState<string[]>([]);
   const catalog = useModuleQuery<{ items: Offer[] }>('catalog', { library, baseOnly: true }, {
     refetchOnWindowFocus: 'always', refetchOnMount: 'always',
@@ -153,23 +156,65 @@ export default defineChronaPage(function AppStore() {
   const exported = useModuleMutation<{ path: string }>('export');
   const source = useModuleMutation<Workspace>('workspace');
 
-  const checkUpdates = async () => {
+  const checkUpdates = async (reviewAll = false) => {
     setCheckingUpdates(true);
     setCheckFailures([]);
+    setBatchResult([]);
     try {
-      const { data } = await catalog.refetch();
+      const { data } = await catalog.refetch({ throwOnError: true });
       const installed = data?.items.filter(item => item.activeHash) ?? [];
-      const failures: string[] = [];
+      const failures = new Set<string>();
       const pending = installed.values();
       await Promise.all(Array.from({ length: Math.min(8, installed.length) }, async () => {
         for (const item of pending) {
           try { await host.call('check-update', { name: item.name }); }
-          catch (error) { console.error('Store update check failed', item.name, error); failures.push(item.name); }
+          catch { failures.add(item.name); }
         }
       }));
-      setCheckFailures(failures);
-      await refreshCatalog();
+      setCheckFailures([...failures]);
+      await refetchCatalog({ throwOnError: true });
+      const result = await refetchStatuses({ throwOnError: true });
+      if (!reviewAll || !result.data) return;
+      const checked = result.data.items.filter(item => item.activeHash && !failures.has(item.name) &&
+        installed.some(app => app.name === item.name && app.activeHash === item.activeHash && app.installed?.id === item.installed?.id));
+      setBatchReview(checked.filter(item => !['current', 'updated'].includes(item.update ?? '')));
+    } catch (error) {
+      setBatchResult([t('Update check failed. No requests sent.', '检查失败，未提交更新。'), String(error)]);
     } finally { setCheckingUpdates(false); }
+  };
+
+  const candidates = (batchReview ?? []).flatMap(item => item.update === 'available' && item.status === 'installed' &&
+    !item.approvalId && !item.missing.length && item.removableModuleId && item.latestCommit && item.activeHash && item.updateBlocked !== true
+    ? [{ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit, order: item.updateOrder ?? 0 }] : [])
+    .sort((a, b) => a.order - b.order);
+  const submitBatchUpdates = async () => {
+    setBatchReview(undefined);
+    setBatchUpdating(true);
+    const results: string[] = [];
+    try {
+      for (const { name, moduleId, activeHash, commit } of candidates) {
+        setBatchResult([...results, t(`Requesting ${name}…`, `正在申请更新 ${name}…`)]);
+        try {
+          const { item } = await host.call<{ item: Offer }>('update', { name, moduleId, activeHash, commit });
+          const receipt = item.submission;
+          const unknown = item.name !== name || receipt?.commit !== commit || item.update === 'unconfirmed' ||
+            !(item.approvalId || item.status === 'checking' || ['active', 'approved', 'failed', 'rejected'].includes(receipt.state));
+          const state = unknown ? status.unconfirmed : item.approvalId ? status.pending_approval
+            : item.status === 'checking' ? status.checking : receipt.state === 'active' ? updateLabels.updated
+            : receipt.state === 'approved' ? t('Approved', '已批准') : item.updateError || receipt.error || updateLabels.submission_failed;
+          results.push(name + ' · ' + state);
+          if (unknown) break;
+        } catch (error) {
+          results.push(name + ' · ' + t('Check the receipt before retrying', '请先核对回执再重试') + ' · ' + String(error));
+          break;
+        }
+      }
+      if (results.length < candidates.length) results.push(t('Not requested', '尚未提交') + ' · ' + candidates.slice(results.length).map(item => item.name).join(', '));
+      setBatchResult(results);
+    } finally {
+      setBatchUpdating(false);
+      await refreshCatalog();
+    }
   };
 
   const reviewUpdate = (item: Offer, title: string) => {
@@ -281,10 +326,16 @@ export default defineChronaPage(function AppStore() {
     {t('Install from Git URL', '从 Git URL 安装')}
   </Button>;
 
-  const updateAction = <Button size="sm" variant="outline" onClick={refresh} loading={checkingUpdates} disabled={catalog.isFetching || checkingUpdates}>
-    {!checkingUpdates && <RefreshCw size={14} aria-hidden="true" />}
-    {t('Check updates', '检查更新')}
-  </Button>;
+  const updateAction = <Stack row>
+    {installedCount > 0 && <Button size="sm" variant="primary" onClick={() => void checkUpdates(true)} loading={batchUpdating} disabled={catalog.isFetching || checkingUpdates || batchUpdating || update.isPending}>
+      {!checkingUpdates && !batchUpdating && <ArrowUpCircle size={14} aria-hidden="true" />}
+      {t('Update all', '一键更新')}
+    </Button>}
+    <Button size="sm" variant="outline" onClick={refresh} loading={checkingUpdates} disabled={catalog.isFetching || checkingUpdates || batchUpdating}>
+      {!checkingUpdates && <RefreshCw size={14} aria-hidden="true" />}
+      {t('Check updates', '检查更新')}
+    </Button>
+  </Stack>;
   const categoryFilters = allItems.length > 0 && <div className="store-category-bar" role="group" aria-label={t('Categories', '应用分类')}>
     {categories.map(cat => <button
       key={cat.value}
@@ -353,6 +404,9 @@ export default defineChronaPage(function AppStore() {
     {catalog.isError && <StatusBanner tone="danger" title={t('The official catalog is unavailable.', '无法读取官方应用目录。')} />}
     {checkingUpdates && <StatusBanner tone="info" title={t('Checking for updates…', '正在检查更新…')} />}
     {checkFailures.length > 0 && <StatusBanner tone="warning" title={t('Some update checks failed.', '部分应用检查更新失败。')}>{checkFailures.join(', ')}</StatusBanner>}
+    {batchResult.length > 0 && <StatusBanner tone="info" title={t('Update requests', '更新申请')}>
+      {batchResult.map((line, i) => <div className="notification-body" key={i}>{line}</div>)}
+    </StatusBanner>}
     {update.error && <StatusBanner tone="danger" title={t('Could not request the update.', '无法申请更新。')}>{update.error.message}</StatusBanner>}
     {install.error && <StatusBanner tone="danger" title={t('Could not complete the installation request.', '未能完成安装请求。')}>{install.error.message}</StatusBanner>}
     {uninstall.error && <StatusBanner tone="danger" title={t('Could not complete the uninstall request.', '未能完成卸载请求。')}>{uninstall.error.message}</StatusBanner>}
@@ -393,7 +447,7 @@ export default defineChronaPage(function AppStore() {
           {t('Review approval', '查看审批')}
         </a>
         : item.update === 'available' && item.status !== 'checking'
-          ? <Button size="xs" variant="primary" disabled={update.isPending || checkingUpdates || catalog.isError || item.missing.length > 0}
+          ? <Button size="xs" variant="primary" disabled={update.isPending || batchUpdating || checkingUpdates || catalog.isError || item.missing.length > 0}
             aria-label={t(`Update ${title}`, `更新 ${title}`)} aria-haspopup="dialog" onClick={() => reviewUpdate(item, title)}>
             <ArrowUpCircle size={13} aria-hidden="true" />
             {t('Update', '更新')}
@@ -593,6 +647,30 @@ export default defineChronaPage(function AppStore() {
         </Stack>
       </Dialog>;
     })()}
+
+    <AlertDialog open={Boolean(batchReview)} title={t('Update all apps?', '一键更新应用？')}
+      message={t('Includes all eligible apps across filters. Review approvals separately. The kernel is excluded.', '包含筛选范围外的可更新应用。审批仍需单独处理，不含内核。')}
+      onClose={() => setBatchReview(undefined)} initialFocus={cancelUpdate}>
+      {batchReview && <Stack>
+        <SectionPanel title={t(`Ready to request (${candidates.length})`, `可申请更新（${candidates.length}）`)}>
+          <List empty={t('No eligible updates.', '暂无可申请的更新。')}>
+            {candidates.map(item => <div key={item.name}>{item.name} · <code>{item.commit.slice(0, 12)}</code></div>)}
+          </List>
+        </SectionPanel>
+        {batchReview.length > candidates.length && <strong>{t('Skipped', '本轮跳过')}</strong>}
+        {batchReview.filter(item => !candidates.some(target => target.name === item.name)).map(item => {
+          const reason = item.approvalId ? status.pending_approval : item.updateBlocked ? item.updateError || t('No verified update order', '无法确认更新顺序')
+            : item.status === 'checking' ? status.checking : item.missing.length ? t('Missing dependencies', '缺少依赖') + ' · ' + item.missing.join(', ')
+            : item.updateError || (item.update && item.update !== 'available' ? updateLabels[item.update] : item.status === 'inactive' ? status.inactive : status.unconfirmed);
+          return <div className="notification-body" key={item.name}>{item.name} · {reason}</div>;
+        })}
+        {checkFailures.length > 0 && <StatusBanner tone="warning" title={t('Check failed', '检查失败')}>{checkFailures.join(', ')}</StatusBanner>}
+        <Stack row className="ui-dialog-actions">
+          <Button ref={cancelUpdate} variant="outline" onClick={() => setBatchReview(undefined)}>{t('Cancel', '取消')}</Button>
+          <Button variant="primary" disabled={!candidates.length || batchUpdating} onClick={() => void submitBatchUpdates()}>{t('Request updates', '批量申请更新')}</Button>
+        </Stack>
+      </Stack>}
+    </AlertDialog>
 
     <AlertDialog open={Boolean(review)} title={t(`Update ${review?.title ?? ''}?`, `更新 ${review?.title ?? ''}？`)}
       message={t('Chrona will review any new permissions or data migration.', '新增权限或数据迁移由 Chrona 审批。')}
