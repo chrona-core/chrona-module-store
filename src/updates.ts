@@ -1,14 +1,14 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { chrona, ModelError } from 'chrona';
-import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, readCommitNotes, workspaceState } from './repository';
+import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, moduleAtCommit, readCommitNotes, workspaceState } from './repository';
 import { admit, confirmActivatedMigration, db, migrationsFromWorkspaceHead, observe, requests, type Receipt, type Target } from './submissions';
 import { commitId, type HistoryMigration, type Offer, type Release, type Workspace } from './catalog';
 import { githubUrl, privateGitToken } from './access';
 
 export type App = { name: string; id: string; activeHash: string | null; status: string; description?: string };
 export type ActiveApp = App & { activeHash: string };
-type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace' | 'source'> & {
+type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'workspace' | 'source' | 'candidateContracts'> & {
   update: NonNullable<Offer['update']>;
   historyMigration?: HistoryMigration;
 };
@@ -183,6 +183,7 @@ export async function checkUpdate(release: Release, app: ActiveApp, source?: Off
     else {
       const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release, resolved?.discoveredHead);
       result = await inspect(release, app, workspace, latestCommit);
+      if (result.update === 'available') await checkCompatibility(result, app, workspace);
     }
   } catch (error) {
     return failedCheck(app, error, workspace, checkSource(release, workspace, source));
@@ -194,11 +195,31 @@ function checkSource(release: Release, workspace?: Workspace, source?: Offer['so
   return !release.custom && workspace?.origin && workspace.upstream.url === release.repository ? 'official' : source;
 }
 
+async function checkCompatibility(result: Check, app: ActiveApp, workspace: Workspace) {
+  const manifest = await moduleAtCommit(workspace.repository, result.latestCommit!);
+  if (manifest.name !== app.name) throw new Error('Candidate manifest name differs from installed application');
+  const { blockers, warnings, dependencyConflict } = await chrona.call('modules.compatibility', { manifest });
+  if (!blockers.length || dependencyConflict) {
+    const { provides, requires } = manifest as NonNullable<Offer['candidateContracts']>;
+    result.candidateContracts = { name: app.name, provides, requires };
+  }
+  if (blockers.length) result.update = 'unavailable';
+  if (blockers.length || warnings.length) result.updateError = [...blockers, ...warnings].join(' ').slice(0, 500);
+}
+
 export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Check> {
   const saved = savedCheck.get(app.id);
   if (!saved) return { update: 'unchecked' };
   const previous = JSON.parse(saved.result) as Check;
-  if (saved.hash === app.activeHash) return previous;
+  if (saved.hash === app.activeHash) {
+    // Providers and the kernel can change without changing this app or the cached Git tip.
+    if (previous.workspace && previous.latestCommit && (previous.update === 'available' || previous.update === 'unavailable' && previous.updateError)) {
+      const result: Check = { ...previous, update: 'available', candidateContracts: undefined, updateError: undefined };
+      await checkCompatibility(result, app, previous.workspace);
+      return result;
+    }
+    return previous;
+  }
   // Activation may happen while Store is restarted. Recover the new active commit against
   // the same previously fetched ref, without network access during a catalog read.
   const submitted = requests(release).some(row => row.moduleId === app.id && row.commitId === previous.latestCommit && row.receiptJson &&

@@ -473,7 +473,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     await symlink(join(files, 'node_modules'), join(source, 'node_modules'), 'dir');
     const local = join(instance.root, 'local-app');
     await mkdir(local);
-    await Bun.write(join(local, 'module.json'), JSON.stringify({ name: 'local-app', entry: 'index.ts', keepAlive: true }));
+    await Bun.write(join(local, 'module.json'), JSON.stringify({ manifestVersion: 1, version: "0.1.0", name: 'local-app', entry: 'index.ts', keepAlive: true }));
     await Bun.write(join(local, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
     await Bun.write(join(local, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
       build: { commands: [], toolchain: 'Bun', target: 'bun' } }));
@@ -511,7 +511,7 @@ test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STO
     const customSource = join(instance.root, 'custom-git-source');
     const customUrl = 'https://github.com/fixture/chrona-module-custom-app';
     await mkdir(customSource);
-    await Bun.write(join(customSource, 'module.json'), JSON.stringify({ name: 'custom-app', entry: 'index.ts', keepAlive: true, admin: true }));
+    await Bun.write(join(customSource, 'module.json'), JSON.stringify({ manifestVersion: 1, version: "0.1.0", name: 'custom-app', entry: 'index.ts', keepAlive: true, admin: true }));
     await Bun.write(join(customSource, 'index.ts'), 'import { on } from "chrona";\non("tool", async () => ({ result: {} }));\n');
     await Bun.write(join(customSource, 'chrona-material.json'), JSON.stringify({ schema: 1, source: ['module.json', 'index.ts'], artifacts: [],
       build: { commands: [], toolchain: 'Bun', target: 'bun' } }));

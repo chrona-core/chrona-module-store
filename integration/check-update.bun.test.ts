@@ -2,11 +2,14 @@ import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-015] isolate discovery failures and fetch only changed, uncached branch tips', async () => {
+test('[STORE-015] [STORE-024] isolate discovery failures and fetch only changed, uncached branch tips', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
   const apps = ['broken', 'local', 'tracked'].map(name => ({ name, id: name, activeHash: 'active', status: 'active' }));
   const path = process.env.PATH;
+  let blockers: string[] = [];
+  const submitted: string[] = [];
+  let outcome = 'failed';
   let tool!: (event: unknown) => Promise<{ result: unknown }>;
   try {
     for (const app of apps) await mkdir(join(root, app.name));
@@ -33,8 +36,12 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     mock.module('chrona', () => ({
       ModelError: Error, readItems: async () => apps,
       on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; },
-      chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '..') }, self: {},
-        call: async (target: string, args: { moduleId: string; hash: string }) => {
+      chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '..') }, self: { moduleId: 'store', hash: 'self' },
+        callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
+        call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
+          if (target === 'modules.receipt') return undefined;
+          if (target === 'modules.submit') { submitted.push(options!.key); throw new Error('lost response'); }
+          if (target === 'modules.compatibility') return { blockers, warnings: [], dependencyConflict: !!blockers.length };
           if (target === 'modules.admit') return { admissionId: 'admission' };
           if (target === 'modules.source') return { ...args, repository: join(root, args.moduleId), sourceCommit: installed };
           throw new Error(target);
@@ -49,13 +56,27 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     expect(await calls()).toEqual([' ls-remote ']);
     expect((await check('tracked')).result).toMatchObject({ update: 'current' });
     expect(await calls()).toEqual([' ls-remote ', ' ls-remote ']);
-    run('-C', 'remote', 'commit', '--allow-empty', '-m', 'incoming');
-    expect((await check('tracked')).result).toMatchObject({ update: 'available' });
-    await writeFile(join(root, 'tracked', 'local.txt'), 'preserve');
-    expect((await check('tracked')).result).toMatchObject({ update: 'modified' });
-    expect(await calls()).toEqual([' ls-remote ', ' ls-remote ', ' ls-remote ', ' fetch ', ' ls-remote ']);
+    await writeFile(join(root, 'remote/module.json'), JSON.stringify({ manifestVersion: 1, name: 'tracked', version: '1.0.0', entry: 'index.ts', keepAlive: true }));
+    run('-C', 'remote', 'add', 'module.json');
+    run('-C', 'remote', 'commit', '-m', 'incoming');
+    blockers = ['tracked requires web.pages ^2; actual: 1.0.0'];
+    expect((await check('tracked')).result).toMatchObject({ update: 'unavailable', updateError: blockers[0] });
+    blockers = [];
     const { cachedUpdate } = await import('../src/updates');
     const { customRelease } = await import('../src/github');
+    expect(await cachedUpdate(customRelease(apps[2]!), apps[2]!)).toMatchObject({ update: 'available' });
+    expect((await check('tracked')).result).toMatchObject({ update: 'available' });
+    const update = () => tool({ caller: { kind: 'owner' }, id: 'update', args: { name: 'tracked', moduleId: 'tracked',
+      activeHash: 'active', commit: run('-C', 'remote', 'rev-parse', 'HEAD') } });
+    await update();
+    outcome = 'unknown';
+    await update();
+    await update();
+    expect(submitted).toHaveLength(2);
+    expect(new Set(submitted).size).toBe(2);
+    await writeFile(join(root, 'tracked', 'local.txt'), 'preserve');
+    expect((await check('tracked')).result).toMatchObject({ update: 'modified' });
+    expect((await calls())?.filter(call => call === ' fetch ')).toHaveLength(1);
     expect(await cachedUpdate(customRelease(apps[0]!), apps[0]!)).toEqual(broken.result);
   } finally {
     process.env.PATH = path;

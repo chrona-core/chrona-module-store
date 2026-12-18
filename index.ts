@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import meta from './meta.json';
 import { commitId, readCatalog, type HistoryMigration, type Offer, type Release, type Workspace } from './src/catalog';
-import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
+import { ensureUpstream, fetchInstall, inspectRemote, moduleAtCommit, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
 import { cachedUpdate, checkUpdate, failedCheck, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
@@ -126,10 +126,13 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
   if (receipt?.state === 'pending_approval' && receipt.approvalId) return { ...result, approvalId: receipt.approvalId };
   if (receipt?.state === 'submitted' || running(call)) return { ...result, status: 'checking' };
   if (resumable(submission) && request?.commitId === offer.latestCommit) return result;
+  if (offer.update === 'unavailable' && (request?.callError || receipt?.state === 'rejected')) return result;
   if (offer.latestCommit === request?.commitId || !receipt && !request?.callError) {
     if (receipt?.state === 'rejected') {
+      if (!receipt.approvalId && offer.update === 'available') return result;
       return { ...result, update: receipt.approvalId ? 'not_approved' : 'validation_failed' };
     }
+    if (request?.callError && offer.update === 'available') return result;
     if (request?.callError || call?.status === 'failed') return { ...result, update: 'submission_failed' };
     return { ...result, update: 'unconfirmed' };
   }
@@ -166,7 +169,11 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     }
     const prior = await updateSubmission(release, app, release.commit);
     request = prior && resumable(prior);
-    if (prior && (!request || request.commitId !== release.commit)) {
+    if (prior?.request?.commitId === release.commit && prior.receipt?.state === 'rejected' && !prior.receipt.approvalId) {
+      retryReceiptId = prior.receipt.receiptId;
+    }
+    const failedKey = retryReceiptId || (prior?.request?.callError && prior.request.commitId === release.commit && !prior.receipt ? prior.key : undefined);
+    if (prior && !failedKey && (!request || request.commitId !== release.commit)) {
       return presentUpdate({ ...offer, latestCommit: release.commit }, prior, app);
     }
     const checked = await checkUpdate(pinned, { ...app, activeHash: update.activeHash });
@@ -182,7 +189,9 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       priorMigration?.from !== migration?.from || priorMigration?.to !== migration?.to)) {
       throw new ModelError('conflict', 'Official source changed. Check the original update receipt.');
     }
-    key = request?.key ?? requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]);
+    key = request?.key ?? (retryReceiptId ? retryPrefix + retryReceiptId : failedKey ? requestKey(['retry-update', failedKey])
+      : requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]));
+    if (key.startsWith(retryPrefix)) retryReceiptId = key.slice(retryPrefix.length);
   } else if (retryReceiptId) {
     if (retryReceiptId !== offer.retryReceiptId) throw new ModelError('conflict', 'Installation changed. Refresh the catalog.');
     key = retryPrefix + retryReceiptId;
@@ -207,6 +216,12 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
         catch (error) { throw new ModelError('unavailable', error instanceof Error ? error.message : String(error)); }
       }
       if (local) release = { ...release, commit: localCommit(release.commit) };
+    }
+    if (!update && !request) {
+      const manifest = release.commit.startsWith('material:') ? JSON.parse(await readFile(join(stage, 'module.json'), 'utf8')) : await moduleAtCommit(stage, release.commit);
+      if (manifest.name !== release.name) throw new ModelError('invalid', 'Candidate manifest name mismatch');
+      const { blockers } = await chrona.call('modules.compatibility', { manifest });
+      if (blockers.length) throw new ModelError('conflict', blockers.join(' ').slice(0, 500));
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
     request ??= await beginRequest(release, target, upstream.url, upstream.branch, key, migration);
@@ -238,6 +253,21 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
         console.error(JSON.stringify({ component: "store", event: "staging_cleanup_failed", app: release.name, error: String(error) }));
       });
     }
+  }
+}
+
+async function suggestOrder(items: Offer[]) {
+  const candidates = items.flatMap(item => item.candidateContracts && !item.approvalId && item.status === 'installed' &&
+    (item.update === 'available' || item.update === 'unavailable') ? [item.candidateContracts] : []);
+  if (candidates.length < 2 || candidates.length > 128) return;
+  const { plan } = await chrona.call('modules.compatibility', { candidates });
+  if (!plan) return;
+  for (const item of items) {
+    if (!item.candidateContracts || item.update !== 'unavailable') continue;
+    const before = plan.prerequisites[item.name];
+    const blocked = plan.blocked.find(entry => entry.name === item.name);
+    if (before?.length) item.updateError = 'Update order / 更新顺序: ' + [...before, item.name].join(' → ');
+    else if (blocked) item.updateError = 'No safe order / 没有安全顺序: ' + blocked.reasons.join(' ').slice(0, 450);
   }
 }
 
@@ -345,6 +375,7 @@ on('tool', async event => {
         ? { ...release, ...privateAccessUnavailable } : release));
     const items = event.args.baseOnly === true ? entries.map(release => present(release, apps))
       : await Promise.all(entries.map(release => catalogOffer(release, apps)));
+    if (!event.args.baseOnly) await suggestOrder(items);
     return { result: { items } };
   }
   if (event.id === 'preview-github') return { result: await previewGitHub(String(event.args.url)) };

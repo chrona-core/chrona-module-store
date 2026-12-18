@@ -45,6 +45,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
   update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
   updateError?: string;
+  candidateContracts?: { name: string; provides?: Record<string, string>; requires?: Record<string, string> };
 };
 
 export type UpdateNotes = {
