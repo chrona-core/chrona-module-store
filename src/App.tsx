@@ -33,6 +33,11 @@ function AppIcon({ icon, category, size = 18 }: { icon?: string; category: strin
   </span>;
 }
 
+function failedValidation(item: Offer) {
+  return item.update === 'validation_failed' || (item.update === 'available' && item.submission?.state === 'rejected' &&
+    item.submission.commit === item.latestCommit);
+}
+
 function StoreCard({
   idPrefix, item, title, category, description, badge, action, onDetails, menu, approvalId, t,
 }: {
@@ -88,7 +93,7 @@ export default defineChronaPage(function AppStore() {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [details, setDetails] = useState<string>();
-  const [review, setReview] = useState<{ title: string; target: UpdateTarget }>();
+  const [review, setReview] = useState<{ title: string; target: UpdateTarget; retryReceiptId?: string }>();
   const cancelUpdate = useRef<HTMLButtonElement>(null);
   const confirm = useConfirmation();
   const host = useModuleHost();
@@ -185,17 +190,17 @@ export default defineChronaPage(function AppStore() {
 
   const candidates = (batchReview ?? []).flatMap(item => item.update === 'available' && item.status === 'installed' &&
     !item.approvalId && !item.missing.length && item.removableModuleId && item.latestCommit && item.activeHash && item.updateBlocked !== true
-    ? [{ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit, order: item.updateOrder ?? 0 }] : [])
+    ? [{ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit, retryReceiptId: item.retryUpdateReceiptId, order: item.updateOrder ?? 0 }] : [])
     .sort((a, b) => a.order - b.order);
   const submitBatchUpdates = async () => {
     setBatchReview(undefined);
     setBatchUpdating(true);
     const results: string[] = [];
     try {
-      for (const { name, moduleId, activeHash, commit } of candidates) {
+      for (const { name, moduleId, activeHash, commit, retryReceiptId } of candidates) {
         setBatchResult([...results, t(`Requesting ${name}…`, `正在申请更新 ${name}…`)]);
         try {
-          const { item } = await host.call<{ item: Offer }>('update', { name, moduleId, activeHash, commit });
+          const { item } = await host.call<{ item: Offer }>('update', { name, moduleId, activeHash, commit, retryReceiptId });
           const receipt = item.submission;
           const unknown = item.name !== name || receipt?.commit !== commit || item.update === 'unconfirmed' ||
             !(item.approvalId || item.status === 'checking' || ['active', 'approved', 'failed', 'rejected'].includes(receipt.state));
@@ -219,7 +224,7 @@ export default defineChronaPage(function AppStore() {
 
   const reviewUpdate = (item: Offer, title: string) => {
     if (item.removableModuleId && item.activeHash && item.latestCommit) {
-      setReview({ title, target: { name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit } });
+      setReview({ title, retryReceiptId: item.retryUpdateReceiptId, target: { name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit } });
     }
   };
 
@@ -302,6 +307,7 @@ export default defineChronaPage(function AppStore() {
     check_failed: t('Check failed', '检查更新失败'),
     submission_failed: t('Update submission failed', '更新提交失败'),
     validation_failed: t('Build or validation failed', '构建或检查失败'),
+    activation_failed: t('Activation failed', '激活失败'),
     not_approved: t('Update not approved', '更新审批未通过'),
     updated: t('Updated', '已更新'),
     unconfirmed: status.unconfirmed,
@@ -436,12 +442,17 @@ export default defineChronaPage(function AppStore() {
       }
       const badge = busy ? <Badge variant="info">{t('Submitting…', '正在提交…')}</Badge>
         : approvalId ? <Badge variant="warning">{status.pending_approval}</Badge>
+          : item.retryUpdateReceiptId ? <Badge variant="danger">{updateLabels.activation_failed}</Badge>
+          : failedValidation(item) ? <Badge variant="danger">{updateLabels.validation_failed}</Badge>
           : item.update && item.update !== 'unchecked' && item.status === 'installed'
             ? <Badge variant={item.update === 'current' || item.update === 'updated' ? 'success' : 'warning'}>{updateLabels[item.update]}</Badge>
             : item.status !== 'available'
               ? <Badge variant={item.status === 'installed' ? 'success' : item.status === 'rejected' ? 'danger' : 'neutral'}>{status[item.status]}</Badge>
               : item.missing.length ? <Badge variant="warning">{t('Requires other apps', '缺少依赖')}</Badge> : undefined;
 
+      const openApp = launcher && <Button size="xs" variant="primary" nativeButton={false} render={<a href={`/p/${encodeURIComponent(launcher.module)}/${encodeURIComponent(launcher.id)}`} />}>
+        {t('Open', '打开')}
+      </Button>;
       const primaryAction = approvalId
         ? <a className="ui-button" data-size="xs" data-variant="primary" href={`/?approval=${encodeURIComponent(approvalId)}`}>
           {t('Review approval', '查看审批')}
@@ -452,7 +463,7 @@ export default defineChronaPage(function AppStore() {
             <ArrowUpCircle size={13} aria-hidden="true" />
             {t('Update', '更新')}
           </Button>
-          : item.status === 'unconfirmed' && !item.activeHash
+          : item.update === 'unconfirmed' || (item.status === 'unconfirmed' && !item.activeHash)
             ? <Button size="xs" variant="outline" loading={statuses.isFetching} onClick={() => void refreshCatalog()}>
               {t('Verify status', '核对状态')}
             </Button>
@@ -464,9 +475,7 @@ export default defineChronaPage(function AppStore() {
               {!busy && <Download size={13} aria-hidden="true" />}
               {item.retryReceiptId ? t('Retry installation', '重新安装') : t('Install', '安装')}
             </Button>
-            : launcher ? <Button size="xs" variant="primary" nativeButton={false} render={<a href={`/p/${encodeURIComponent(launcher.module)}/${encodeURIComponent(launcher.id)}`} />}>
-              {t('Open', '打开')}
-            </Button> : removableModuleId && publishAction ? <Button size="xs" variant="primary" onClick={() => startPublish(item)}>{publishAction}</Button>
+            : !launcher && removableModuleId && publishAction ? <Button size="xs" variant="primary" onClick={() => startPublish(item)}>{publishAction}</Button>
               : undefined;
 
       return <StoreCard
@@ -480,7 +489,7 @@ export default defineChronaPage(function AppStore() {
           {snapshot ? <a href={`/modules/${encodeURIComponent(snapshot.id)}?tab=tools`}>
             <Badge variant={snapshot.problem ? 'warning' : 'neutral'}>{snapshot.label}</Badge>
           </a> : library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
-        action={primaryAction}
+        action={primaryAction && openApp ? <>{primaryAction}{openApp}</> : primaryAction || openApp}
         onDetails={() => setDetails(item.name)}
         menu={menu}
         approvalId={approvalId}
@@ -590,7 +599,10 @@ export default defineChronaPage(function AppStore() {
                 </span>
               </div>}
             </div>
-            {item.update === 'validation_failed' && <StatusBanner tone="danger" title={t(
+            {(item.retryUpdateReceiptId || item.update === 'activation_failed') && <StatusBanner tone="danger" title={t(
+              'The update was approved but activation failed. The current version is still active. Check for updates and request a new approval.',
+              '审批已通过，但新版本激活失败。当前版本仍在运行，请检查更新后重新申请审批。')} />}
+            {!item.retryUpdateReceiptId && failedValidation(item) && <StatusBanner tone="danger" title={t(
               'The update failed before approval. No approval was created. The current version is still active. Check for updates after a fix is published.',
               '更新在审批前构建或检查失败，未生成审批。当前版本仍在运行，请在修复发布后重新检查更新。')} />}
             {item.update === 'not_approved' && <StatusBanner tone="warning" title={t(
@@ -636,6 +648,7 @@ export default defineChronaPage(function AppStore() {
           </Stack>}
 
           {item.submission && <SectionPanel title={t('Submission receipt', '提交回执')}>
+            {item.submission.state === 'approved' && <Badge variant="success">{t('Approved', '已批准')}</Badge>}
             {item.submission.error && <StatusBanner tone="warning" title={item.submission.error} />}
             {['unknown', 'unconfirmed'].includes(item.submission.state) && <StatusBanner tone="warning" title={status.unconfirmed} />}
             <CodeBlock code={`${t('Commit', '提交')} ${item.submission.commit}\n${t('Admission', '准入')} ${item.submission.admissionId}\n${t('Request key', '请求键')} ${item.submission.requestKey}${item.submission.receiptId ? `\n${t('Receipt', '回执')} ${item.submission.receiptId}` : ''}`} />
@@ -699,7 +712,7 @@ export default defineChronaPage(function AppStore() {
         <Stack row className="ui-dialog-actions">
           <Button ref={cancelUpdate} variant="outline" onClick={() => setReview(undefined)}>{t('Cancel', '取消')}</Button>
           <Button variant="primary" disabled={notes.isPending || notes.isFetching || update.isPending} onClick={() => {
-            update.mutate(review.target);
+            update.mutate({ ...review.target, retryReceiptId: review.retryReceiptId });
             setReview(undefined);
           }}>{t('Request update', '申请更新')}</Button>
         </Stack>

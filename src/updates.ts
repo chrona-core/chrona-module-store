@@ -89,8 +89,7 @@ export async function openWorkspace(release: Release, app: ActiveApp, configure 
       if (request.moduleId && request.moduleId !== app.id) continue;
       const { receipt } = await observe(request);
       if (receipt?.member.moduleId !== app.id || receipt.state === 'rejected') continue;
-      // A new Store version cannot read the old version's routed receipt. Its saved exact
-      // receipt and Chrona's approved source for the same active hash prove activation.
+      // A matching approved source also proves activation if the receipt is temporarily unavailable.
       const selected = receipt.member.hash === app.activeHash && receipt.member.sourceCommit === sourceCommit;
       if (receipt.state === 'approved' || selected) {
         workspace = { ...workspace, origin: 'store', upstream: { url: request.url, branch: request.branch } };

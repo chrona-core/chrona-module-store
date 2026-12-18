@@ -96,11 +96,12 @@ export function rememberReceipt(request: Request, receipt: Receipt) {
 
 export async function observe(request: Request) {
   const saved = request.receiptJson ? JSON.parse(request.receiptJson) as Receipt : undefined;
-  if (saved?.state === 'approved' || saved?.state === 'rejected' || request.callError) {
-    return { request, receipt: saved?.state === 'rejected' && request.baseline === null ? rememberReceipt(request, saved) : saved };
+  if (saved?.state === 'approved' || request.callError) return { request, receipt: saved };
+  if (saved?.state === 'rejected' && (!request.baseline || !saved.approvalId || saved.activationFailed)) {
+    return { request, receipt: rememberReceipt(request, saved) };
   }
   const historical = request.submitterHash !== chrona.self.hash;
-  if (historical && (request.baseline !== null || !saved?.receiptId && !request.admissionId)) {
+  if (historical && !saved?.receiptId && !request.admissionId) {
     return { request, receipt: saved, stale: true };
   }
   const receipt = await existingReceipt(request.key, request.admissionId, saved?.receiptId);

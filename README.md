@@ -6,6 +6,8 @@ Store reads `catalog.json` from its module. Each entry names an official GitHub 
 
 Antigravity installs and checks for updates from its public repository without a GitHub token. Running it still requires a signed-in local Antigravity CLI.
 
+Store verifies outstanding update receipts after its own upgrade. If activation failed after approval, check for updates and request a fresh approval. An unresolved receipt can only be verified.
+
 If an update fails, open **Details** to distinguish a submission error, a build or validation failure before approval, or an unsuccessful approval. The installed version stays active. Check for updates again when a corrected commit is available.
 
 Store fetches the pinned commit and its history into a temporary bare repository and submits the full commit ID. Chrona retains it in the application's canonical Git workspace, builds its declared runtime files, and applies the existing approval and activation rules. The catalog preserves the original approval and submission identifiers. When recovering a lost reply, use the precise Chrona receipt ID or the admission ID and request key shown in Store. Those identifiers also survive a Store self-update. If Store restarts before dispatching a saved request, use the same Install or Update action to resume with the original key.

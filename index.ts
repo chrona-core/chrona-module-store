@@ -41,7 +41,7 @@ async function releases() {
 async function savedSubmission(request: Request): Promise<Submission> {
   const observed = await observe(request);
   const { receipt } = observed;
-  if (receipt?.state === 'rejected' && (request.baseline === null || !receipt.approvalId)) {
+  if (receipt?.state === 'rejected' && (request.baseline === null || !receipt.approvalId || receipt.activationFailed)) {
     // Only show bounded diagnostics for this exact candidate. A report may have aged out.
     const listing = await chrona.call('modules.list', { name: request.name, detail: true, limit: 1 }).catch(() => undefined);
     const app = listing?.items[0];
@@ -80,6 +80,7 @@ async function updateSubmission(release: Release, app: App, exactCommit?: string
   for (const row of requests(release)) {
     if (row.moduleId !== app.id || row.baseline !== app.activeHash) continue;
     const observed = await savedSubmission(row);
+    if (observed.stale) return observed;
     if (!exactCommit || row.commitId === exactCommit || observed.receipt?.state === 'pending_approval' ||
       observed.receipt?.state === 'submitted' || !observed.receipt && !row.callError) return observed;
   }
@@ -126,6 +127,10 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
   if (receipt?.state === 'pending_approval' && receipt.approvalId) return { ...result, approvalId: receipt.approvalId };
   if (receipt?.state === 'submitted' || running(call)) return { ...result, status: 'checking' };
   if (resumable(submission) && request?.commitId === offer.latestCommit) return result;
+  if (receipt?.activationFailed && (!offer.latestCommit || offer.latestCommit === request?.commitId)) {
+    if (offer.update === 'available') return { ...result, retryUpdateReceiptId: receipt.receiptId };
+    return { ...result, update: 'activation_failed' };
+  }
   if (offer.update === 'unavailable' && (request?.callError || receipt?.state === 'rejected')) return result;
   if (offer.latestCommit === request?.commitId || !receipt && !request?.callError) {
     if (receipt?.state === 'rejected') {
@@ -140,6 +145,8 @@ function presentUpdate(offer: Offer, submission: Submission, app: App): Offer {
 }
 
 const retryPrefix = 'store:retry:';
+// A failed submission has no new receipt. Keep the original retry binding across attempts.
+const retryBinding = (key: string) => key.startsWith(retryPrefix) ? key.slice(retryPrefix.length).split('/')[0] : undefined;
 const stageName = (key: string) => key.startsWith(retryPrefix) ? requestKey([key]).replace('store:', 'git-') : key.replace('store:', 'git-');
 
 type UpdateTarget = { moduleId: string; activeHash: string };
@@ -169,11 +176,16 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     }
     const prior = await updateSubmission(release, app, release.commit);
     request = prior && resumable(prior);
+    if (retryReceiptId && (prior?.request?.commitId !== release.commit || prior.receipt?.state !== 'rejected' ||
+      !prior.receipt.activationFailed || prior.receipt.receiptId !== retryReceiptId)) {
+      throw new ModelError('conflict', 'The failed update changed. Refresh the catalog.');
+    }
     if (prior?.request?.commitId === release.commit && prior.receipt?.state === 'rejected' && !prior.receipt.approvalId) {
       retryReceiptId = prior.receipt.receiptId;
     }
-    const failedKey = retryReceiptId || (prior?.request?.callError && prior.request.commitId === release.commit && !prior.receipt ? prior.key : undefined);
-    if (prior && !failedKey && (!request || request.commitId !== release.commit)) {
+    const failedKey = prior?.request?.callError && prior.request.commitId === release.commit && !prior.receipt ? prior.key : undefined;
+    if (failedKey) retryReceiptId = retryBinding(failedKey);
+    if (prior && !failedKey && !retryReceiptId && (!request || request.commitId !== release.commit)) {
       return presentUpdate({ ...offer, latestCommit: release.commit }, prior, app);
     }
     const checked = await checkUpdate(pinned, { ...app, activeHash: update.activeHash });
@@ -189,9 +201,10 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       priorMigration?.from !== migration?.from || priorMigration?.to !== migration?.to)) {
       throw new ModelError('conflict', 'Official source changed. Check the original update receipt.');
     }
-    key = request?.key ?? (retryReceiptId ? retryPrefix + retryReceiptId : failedKey ? requestKey(['retry-update', failedKey])
-      : requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]));
-    if (key.startsWith(retryPrefix)) retryReceiptId = key.slice(retryPrefix.length);
+    const attempt = failedKey && requestKey(['retry-update', failedKey]);
+    key = request?.key ?? (retryReceiptId ? retryPrefix + retryReceiptId + (attempt ? '/' + attempt.slice(-32) : '')
+      : attempt || requestKey(['git-update', release.name, upstream.url, release.commit, app.id, app.activeHash]));
+    retryReceiptId = retryBinding(key);
   } else if (retryReceiptId) {
     if (retryReceiptId !== offer.retryReceiptId) throw new ModelError('conflict', 'Installation changed. Refresh the catalog.');
     key = retryPrefix + retryReceiptId;
@@ -298,7 +311,7 @@ async function catalogOffer(release: Release, apps: App[]) {
       if (row.moduleId !== app.id || row.baseline === null) return false;
       const saved = row.receiptJson ? JSON.parse(row.receiptJson) as Receipt : undefined;
       return saved?.member.hash === app.activeHash || (self && row.submitterHash !== chrona.self.hash &&
-        !row.callError && saved?.state !== 'approved' && saved?.state !== 'rejected');
+        !row.callError && saved?.state !== 'rejected');
     });
     const submission = lastUpdate && submissionDetails(await savedSubmission(lastUpdate), app);
     const update = self && submission?.state === 'active' && ['unchecked', 'current'].includes(check.update) ? 'updated' : check.update;
@@ -447,7 +460,7 @@ on('tool', async event => {
       }
       const update = event.id === 'update' ? { moduleId: String(event.args.moduleId), activeHash: String(event.args.activeHash) } : undefined;
       return { result: { item: await install(pinned, { ...pinned, commit }, update,
-        !update && typeof event.args.retryReceiptId === 'string' ? event.args.retryReceiptId : undefined) } };
+        typeof event.args.retryReceiptId === 'string' ? event.args.retryReceiptId : undefined) } };
     }
     const installed = installedApp;
     if (!installed?.activeHash) throw new ModelError('not_found', 'Installed catalog application not found');

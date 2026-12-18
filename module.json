@@ -191,7 +191,8 @@
           },
           "activeHash": {
             "type": "string"
-          }
+          },
+          "retryReceiptId": { "type": "string" }
         },
         "required": [
           "name",

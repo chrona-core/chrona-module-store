@@ -33,6 +33,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   missing: string[];
   status: 'available' | 'unavailable' | 'checking' | 'pending_approval' | 'installed' | 'inactive' | 'rejected' | 'unconfirmed';
   approvalId?: string;
+  retryUpdateReceiptId?: string;
   removableModuleId?: string;
   activeHash?: string;
   latestCommit?: string;
@@ -43,7 +44,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   installed?: { id: string; hash: string };
   retryReceiptId?: string;
   submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
-  update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
+  update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'activation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
   updateError?: string;
   updateOrder?: number;
   updateBlocked?: boolean;

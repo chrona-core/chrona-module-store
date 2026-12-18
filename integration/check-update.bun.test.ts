@@ -2,7 +2,7 @@ import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-015] [STORE-024] isolate discovery failures and fetch only changed, uncached branch tips', async () => {
+test('[STORE-015] [STORE-024] [STORE-026] isolate discovery failures and fetch only changed, uncached branch tips', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
   const apps = ['broken', 'local', 'tracked'].map(name => ({ name, id: name, activeHash: 'active', status: 'active' }));
@@ -10,6 +10,8 @@ test('[STORE-015] [STORE-024] isolate discovery failures and fetch only changed,
   let blockers: string[] = [];
   const submitted: string[] = [];
   let outcome = 'failed';
+  let fixed: Record<string, unknown> | undefined;
+  let retryId: string | undefined;
   let tool!: (event: unknown) => Promise<{ result: unknown }>;
   try {
     for (const app of apps) await mkdir(join(root, app.name));
@@ -39,8 +41,13 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
       chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '..') }, self: { moduleId: 'store', hash: 'self' },
         callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
         call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
-          if (target === 'modules.receipt') return undefined;
-          if (target === 'modules.submit') { submitted.push(options!.key); throw new Error('lost response'); }
+          if (target === 'modules.receipt') return fixed;
+          if (target === 'modules.list') return { items: [] };
+          if (target === 'modules.submit') {
+            retryId = (args as unknown as { item: { retryReceiptId?: string } }).item.retryReceiptId;
+            submitted.push(options!.key);
+            throw new Error('lost response');
+          }
           if (target === 'modules.compatibility') return { blockers, warnings: [], dependencyConflict: !!blockers.length };
           if (target === 'modules.admit') return { admissionId: 'admission' };
           if (target === 'modules.source') return { ...args, repository: join(root, args.moduleId), sourceCommit: installed };
@@ -66,7 +73,7 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     const { customRelease } = await import('../src/github');
     expect(await cachedUpdate(customRelease(apps[2]!), apps[2]!)).toMatchObject({ update: 'available' });
     expect((await check('tracked')).result).toMatchObject({ update: 'available' });
-    const update = () => tool({ caller: { kind: 'owner' }, id: 'update', args: { name: 'tracked', moduleId: 'tracked',
+    const update = (retryReceiptId?: string) => tool({ caller: { kind: 'owner' }, id: 'update', args: { retryReceiptId, name: 'tracked', moduleId: 'tracked',
       activeHash: 'active', commit: run('-C', 'remote', 'rev-parse', 'HEAD') } });
     await update();
     outcome = 'unknown';
@@ -74,6 +81,30 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     await update();
     expect(submitted).toHaveLength(2);
     expect(new Set(submitted).size).toBe(2);
+    const { db } = await import('../src/submissions');
+    const commit = run('-C', 'remote', 'rev-parse', 'HEAD');
+    const pending = { receiptId: 'old', requestKey: submitted[1], admissionId: 'admission', state: 'pending_approval', approvalId: 'approval',
+      submitter: { moduleId: 'store', hash: 'previous' }, member: { name: 'tracked', moduleId: 'tracked', sourceCommit: commit, expectedActiveHash: 'active' } };
+    db.query('UPDATE git_submissions SET submitterHash=?, receiptJson=? WHERE key=?').run('previous', JSON.stringify(pending), submitted[1]!);
+    expect((await update()).result).toMatchObject({ item: { update: 'unconfirmed' } });
+    fixed = { ...pending, state: 'rejected' };
+    expect((await update()).result).toMatchObject({ item: { update: 'not_approved' } });
+    await expect(update('old')).rejects.toThrow();
+    fixed = { ...fixed, activationFailed: true };
+    await expect(update('wrong')).rejects.toThrow();
+    expect(submitted).toHaveLength(2);
+    fixed = undefined;
+    outcome = 'failed';
+    await update('old');
+    expect(retryId).toBe('old');
+    await expect(update('old')).rejects.toThrow();
+    expect(submitted).toHaveLength(3);
+    outcome = 'unknown';
+    await update();
+    expect(retryId).toBe('old');
+    await update();
+    expect(submitted).toHaveLength(4);
+    expect(new Set(submitted).size).toBe(4);
     await writeFile(join(root, 'tracked', 'local.txt'), 'preserve');
     expect((await check('tracked')).result).toMatchObject({ update: 'modified' });
     expect((await calls())?.filter(call => call === ' fetch ')).toHaveLength(1);

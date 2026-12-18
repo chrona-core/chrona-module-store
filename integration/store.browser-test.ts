@@ -446,7 +446,7 @@ ${deps.split('\n').slice(1).join('\n')}`);
   } finally { await instance.dispose(); }
 });
 
-test('[JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [STORE-018] [STORE-019] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
+test('[STORE-026] [JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STORE-001] [STORE-002] [STORE-004] [STORE-005] [STORE-006] [STORE-007] [STORE-008] [STORE-009] [STORE-010] [STORE-011] [STORE-012] [STORE-013] [STORE-014] [STORE-015] [STORE-016] [STORE-018] [STORE-019] [WEB-065] [CODEX-006] [AGY-006] installs, removes, checks and updates official apps through Web approval', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   test.setTimeout(360_000);
   const instance = await createInitialInstallationInstance('chrona-store-', 1);
@@ -1009,7 +1009,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
           await page.unrouteAll({ behavior: 'wait' });
         }
       }
-      expect(readStoreReceipt()).toBe(pendingJson);
+      expect(JSON.parse(readStoreReceipt())).toMatchObject({ receiptId: pendingReceipt.receiptId, state: 'approved' });
     } finally {
       statusDb.query("DELETE FROM git_submissions WHERE key = 'receipt-lookup-failure'").run();
       statusDb.close();
@@ -1085,10 +1085,10 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
       const details = page.getByRole('dialog', { name: 'App Store' });
       await expect(details.getByText(authorReceipt.member.hash.slice(0, 12), { exact: true })).toBeVisible();
       const receipt = details.getByRole('region', { name: 'Submission receipt' });
-      await expect(receipt.getByText('Status needs verification', { exact: true })).toBeVisible();
+      await expect(receipt.getByText('Approved', { exact: true })).toBeVisible();
       await expect(storeRow.getByText('Status needs verification', { exact: true })).toHaveCount(0);
     }
-    expect(readStoreReceipt()).toBe(pendingJson);
+    expect(JSON.parse(readStoreReceipt())).toMatchObject({ receiptId: pendingReceipt.receiptId, state: 'approved' });
 
     const second = await createInitialInstallationInstance('chrona-store-second-', 1);
     try {
@@ -1154,7 +1154,9 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] renders the instal
     db.query('INSERT INTO git_checks VALUES (?, ?, ?)').run(filesId, filesRegistration.hash, JSON.stringify({ latestCommit: target, update: 'available' }));
     db.query(`INSERT INTO git_submissions VALUES ('failed-update', 'previous', 'files', ?, 'main', ?, ?, ?, 'fixture', ?, NULL)`)
       .run(catalog.applications.files.repository, target, filesId, filesRegistration.hash,
-        JSON.stringify({ state: 'rejected', approvalId: null, member: { moduleId: filesId, hash: 'b'.repeat(64) } }));
+        JSON.stringify({ state: 'rejected', approvalId: null, receiptId: 'failed', requestKey: 'failed-update', admissionId: 'fixture',
+          submitter: { moduleId: storeId, hash: 'previous' }, member: { name: 'files', moduleId: filesId, hash: 'b'.repeat(64),
+            sourceCommit: target, expectedActiveHash: filesRegistration.hash } }));
     db.close();
     page.on('response', async response => {
       if (!response.ok() && response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.catalog') {
