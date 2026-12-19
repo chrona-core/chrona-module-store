@@ -8,7 +8,7 @@ import { ensureUpstream, fetchInstall, inspectRemote, moduleAtCommit, workspaceR
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
 import { privateAccessUnavailable, privateGitToken, releaseToken } from './src/access';
 import { cachedUpdate, checkUpdate, failedCheck, compareActive, exportActive, openWorkspace, updateNotes, type App } from './src/updates';
-import { beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requestMigration, requests, type Receipt, type Request } from './src/submissions';
+import { db, beginRequest, callStatus, existingReceipt, observe, rememberReceipt, requestKey, requestMigration, requests, type Receipt, type Request } from './src/submissions';
 
 const listApps = () => readItems<App>(chrona.call, 'modules.list');
 const inFlight = new Set<string>();
@@ -109,7 +109,9 @@ function present(release: Release, apps: App[], submission: Submission = { key: 
   else if (call || request && !receipt && !resumable(submission)) status = 'unconfirmed';
   else if (app?.activeHash || receipt?.state === 'approved') status = 'inactive';
   else if (unavailable) status = 'unavailable';
-  return { name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
+  const queue = status === 'available' ? db.query<{ state: Offer['queue'] }, [string, string]>(
+    'SELECT state FROM selected_installs WHERE name=? AND revision=?').get(name, commit)?.state : undefined;
+  return { scenes: release.scenes, notice: release.notice, noticeEn: release.noticeEn, queue, name, title, titleZh, description, descriptionEn, category, categoryZh, ...(icon ? { icon } : {}), commit, requirements, requirementsEn, unavailable, unavailableEn, missing, status,
     runtimeStatus: app?.status,
     ...(app?.activeHash && { installed: { id: app.id, hash: app.activeHash } }),
     ...(removableModuleId ? { removableModuleId, activeHash: app?.activeHash ?? undefined } : {}),
@@ -345,7 +347,56 @@ async function resolveCustom(app: App, known?: Release, discoverBranch = false):
   return { release, workspace, discoveredHead };
 }
 
-const storeTools = ['kernel-update', 'catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
+const wakeQueue = (delay: number) => chrona.call('timers.set', { id: 'selected-installs',
+  schedule: { kind: 'at', at: new Date(Date.now() + delay).toISOString() } });
+
+async function queueSelected(catalog: Release[], items: { name: string; commit: string }[]) {
+  const apps = await listApps();
+  if (!items.length || items.length > 20) throw new ModelError('invalid', 'Invalid selection size');
+  const selected = new Set(items.map(item => item.name));
+  for (const { name, commit } of items) {
+    const release = catalog.find(item => item.name === name && item.commit === commit && item.scenes && !item.unavailable);
+    if (!release || present(release, apps).missing.some(dep => !selected.has(dep))) {
+      throw new ModelError('conflict', 'The selection or its dependencies changed. Refresh the catalog.');
+    }
+  }
+  db.transaction(() => {
+    for (const { name, commit } of items) db.run("INSERT OR IGNORE INTO selected_installs VALUES (?, ?, 'queued')", [name, commit]);
+  })();
+  await wakeQueue(1500);
+  return { accepted: true };
+}
+
+on('timer', async event => {
+  if (event.id !== 'selected-installs') throw new Error('Unknown Store timer');
+  const catalog = await releases(), apps = await listApps();
+  const rows = db.query<{ name: string; revision: string }, []>("SELECT name, revision FROM selected_installs WHERE state IN ('queued','waiting')").all();
+  let waiting = false;
+  for (const { name, revision } of rows) {
+    const set = (state: string) => db.run('UPDATE selected_installs SET state=? WHERE name=? AND revision=?', [state, name, revision]);
+    const release = catalog.find(item => item.name === name && item.commit === revision && item.scenes && !item.unavailable);
+    if (!release) { set('blocked'); continue; }
+    try {
+      const offer = await catalogOffer(release, apps);
+      if (offer.status !== 'available') { set('submitted'); continue; }
+      if (offer.missing.length) {
+        const dependencies = await Promise.all(offer.missing.map(async dep => {
+          const item = catalog.find(candidate => candidate.name === dep);
+          return item && await catalogOffer(item, apps);
+        }));
+        if (dependencies.some(dep => !dep || !['checking', 'pending_approval'].includes(dep.status) && !rows.some(row => row.name === dep.name))) set('blocked');
+        else { set('waiting'); waiting = true; }
+        continue;
+      }
+      await install(release, release);
+      set('submitted');
+    } catch { set('failed'); }
+  }
+  if (waiting) await wakeQueue(60_000);
+  return { result: { waiting } };
+});
+
+const storeTools = ['install-selected', 'kernel-update', 'catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
   'preview-github', 'install-github', 'preview-publish', 'publish'];
 
 on('register', async () => {
@@ -391,6 +442,7 @@ on('tool', async event => {
       ].map(async secret => ({ key: secret.name, kind: 'secret', label: secret.label, secretName: secret.name, secretField: 'pat', configured: Boolean(await privateGitToken(secret.name)) }))),
     }] } };
   }
+  if (event.id === 'install-selected') return { result: await queueSelected(catalog, event.args.items as { name: string; commit: string }[]) };
   if (event.id === 'catalog') {
     const apps = await listApps();
     const privateAccess = catalog.some(release => release.private) && Boolean(await privateGitToken());

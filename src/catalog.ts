@@ -18,6 +18,9 @@ export type Release = {
   branch?: string;
   unavailable?: string;
   unavailableEn?: string;
+  scenes?: string[];
+  notice?: string;
+  noticeEn?: string;
   requires: string[];
   requirements?: string;
   requirementsEn?: string;
@@ -29,7 +32,8 @@ export type Workspace = { repository: string; sourceCommit: string; upstream: Up
 
 export type Publication = { commit: string; files: string[]; upstream?: Upstream; before?: string };
 
-export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'icon' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn'> & {
+export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' | 'descriptionEn' | 'category' | 'categoryZh' | 'icon' | 'commit' | 'unavailable' | 'unavailableEn' | 'requirements' | 'requirementsEn' | 'scenes' | 'notice' | 'noticeEn'> & {
+  queue?: 'queued' | 'waiting' | 'failed' | 'blocked';
   missing: string[];
   status: 'available' | 'unavailable' | 'checking' | 'pending_approval' | 'installed' | 'inactive' | 'rejected' | 'unconfirmed';
   approvalId?: string;
@@ -83,6 +87,7 @@ export function readCatalog(value: unknown): Release[] {
   if (!object(value) || value.schema !== 1 || !object(value.applications)) throw new Error('Invalid application catalog');
   return Object.entries(value.applications).map(([name, entry]) => {
     if (!object(entry) || !slug.test(name) || !text(entry.title, 100) || !text(entry.description, 500) || !text(entry.category, 60) ||
+      (entry.scenes !== undefined && (!Array.isArray(entry.scenes) || !entry.scenes.every(scene => ['daily', 'study', 'development'].includes(scene)) || !text(entry.notice, 500) || !text(entry.noticeEn, 500))) ||
       !optionalText(entry.titleZh) || !optionalText(entry.categoryZh) || !optionalText(entry.descriptionEn) ||
       !optionalText(entry.requirements) || !optionalText(entry.requirementsEn) ||
       !optionalText(entry.unavailable) || !optionalText(entry.unavailableEn) ||
@@ -98,6 +103,7 @@ export function readCatalog(value: unknown): Release[] {
     const historyMigration = readHistoryMigration(entry.historyMigration, commit, name);
     return { name, title, titleZh, description, descriptionEn, category, categoryZh,
       ...(typeof icon === 'string' ? { icon } : {}), commit, repository, requires,
+      ...(Array.isArray(entry.scenes) ? { scenes: entry.scenes as string[], notice: String(entry.notice), noticeEn: String(entry.noticeEn) } : {}),
       ...(historyMigration ? { historyMigration } : {}),
       ...(entry.private === true ? { private: true } as const : {}),
       requirements, requirementsEn, unavailable, unavailableEn };

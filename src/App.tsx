@@ -433,7 +433,7 @@ export default defineChronaPage(function AppStore() {
         if (library) {
           menu.push(
             { label: t('Manage app', '管理应用'), href: `/modules/${encodeURIComponent(removableModuleId)}` },
-            { label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } },
+            ...(item.name === 'store' ? [] : [{ label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } }]),
             { label: t('Export installed version', '导出当前版本'), onClick: () => { setDetails(item.name); exported.mutate(identity(item)); } },
           );
           if (launcher && publishAction) menu.push({ label: publishAction, onClick: () => startPublish(item) });
@@ -441,6 +441,9 @@ export default defineChronaPage(function AppStore() {
         menu.push({ label: t('Uninstall', '卸载'), danger: true, disabled: uninstall.isPending || catalog.isError, onClick: () => void requestUninstall(removableModuleId, title) });
       }
       const badge = busy ? <Badge variant="info">{t('Submitting…', '正在提交…')}</Badge>
+        : item.queue ? <Badge variant={item.queue === 'failed' || item.queue === 'blocked' ? 'danger' : 'info'}>{({
+          queued: t('Queued', '已排队'), waiting: t('Waiting for dependencies', '等待依赖'), failed: t('Submission failed', '提交失败'), blocked: t('Dependency unavailable', '依赖不可用'),
+        })[item.queue]}</Badge>
         : approvalId ? <Badge variant="warning">{status.pending_approval}</Badge>
           : item.retryUpdateReceiptId ? <Badge variant="danger">{updateLabels.activation_failed}</Badge>
           : failedValidation(item) ? <Badge variant="danger">{updateLabels.validation_failed}</Badge>
@@ -469,7 +472,7 @@ export default defineChronaPage(function AppStore() {
             </Button>
           : (item.status === 'available' || item.retryReceiptId) && statuses.data?.items.includes(item)
             ? <Button size="xs" variant="secondary" className="store-install-btn" loading={busy}
-              disabled={install.isPending || item.missing.length > 0 || catalog.isError}
+              disabled={install.isPending || item.queue === 'queued' || item.queue === 'waiting' || item.missing.length > 0 || catalog.isError}
               aria-label={item.retryReceiptId ? t(`Retry installation of ${title}`, `重新安装 ${title}`) : t(`Install ${title}`, `安装 ${title}`)}
               onClick={() => install.mutate({ name: item.name, commit: item.commit, retryReceiptId: item.retryReceiptId })}>
               {!busy && <Download size={13} aria-hidden="true" />}
@@ -611,11 +614,19 @@ export default defineChronaPage(function AppStore() {
             {item.update === 'submission_failed' && <StatusBanner tone="danger" title={t(
               'The update could not be submitted. The current version is still active. See the submission receipt below.',
               '更新提交失败，当前版本仍在运行。请查看下方提交回执。')} />}
+            {item.name === 'store' && <StatusBanner tone="warning" title={t('Store approval required', '商店操作仍需审批')}>
+              {t('The management entry has not been verified for approval-free installation. Keep local changes separate from the official version.', '当前管理入口尚未通过免审验证。请将本地改动与官方版本分开保留。')}
+            </StatusBanner>}
             {item.updateError && <StatusBanner tone="warning" title={item.updateError} />}
             {needsReview && <StatusBanner tone="warning" title={t('The current version stays active while you review or merge changes.', '核对或合并改动期间，当前版本继续运行。')} />}
             <div className="store-detail-actions">
               {item.latestCommit && <Button size="xs" variant="outline" disabled={comparison.isPending || checkingUpdates} onClick={() => comparison.mutate(updateArgs)}>{t('Compare changes', '查看差异')}</Button>}
-              <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={() => source.mutate(identity)}>{t('Open Git workspace', '打开 Git 工作区')}</Button>
+              <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={async () => {
+                if (item.name === 'store' && !await confirm({ title: t('Open Store source?', '打开商店源码？'),
+                  message: t('Local edits prevent official verification. Back up your work before restoring the official version.', '本地修改会影响官方验证。恢复官方版本前请先备份改动。'),
+                  action: t('Open workspace', '打开工作区'), danger: true })) return;
+                source.mutate(identity);
+              }}>{item.name === 'store' ? t('Advanced: Store source', '高级：商店源码') : t('Open Git workspace', '打开 Git 工作区')}</Button>
               <Button size="xs" variant="outline" disabled={exported.isPending} onClick={() => exported.mutate(identity)}>{t('Export installed version', '导出当前版本')}</Button>
               <a className="ui-button" data-size="xs" data-variant="ghost" href={`/modules/${encodeURIComponent(removableModuleId ?? '')}`}>
                 {t('Manage app', '管理应用')}

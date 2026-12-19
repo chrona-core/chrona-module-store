@@ -1134,7 +1134,7 @@ exec "${gitPath}" ${providerRemotes} -c "url.file://${published}.insteadOf=${pub
   }
 });
 
-test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
+test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] [STORE-015] renders the installed launcher and Store catalog across locales, themes and viewports', async ({ page }, info) => {
   test.skip(process.platform !== 'linux' || process.arch !== 'x64', 'The full release targets Linux x64');
   const instance = await createInitialInstallationInstance('chrona-store-layout-', 1);
   try {
@@ -1209,6 +1209,16 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] renders the instal
           const cards = panel.locator('.chrona-page-grid > section');
           await expect(cards).toHaveCount(Object.keys(catalog.applications).length);
           await expect(card('Antigravity').getByRole('button', { name: zh ? '安装 Antigravity' : 'Install Antigravity' })).toBeEnabled();
+          if (viewport.width === 1440 && language === 'en' && theme === 'light') {
+            await card(storeMeta.title).getByRole('button', { name: 'Details' }).click();
+            const dialog = page.getByRole('dialog');
+            await expect(dialog.getByText('Store approval required')).toBeVisible();
+            await expect(dialog.getByRole('button', { name: 'Open Git workspace' })).toHaveCount(0);
+            await dialog.getByRole('button', { name: 'Advanced: Store source' }).click();
+            await expect(page.getByText('Open Store source?')).toBeVisible();
+            await page.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+            await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+          }
           const failed = card(zh ? catalog.applications.files.titleZh : catalog.applications.files.title);
           await expect(failed.getByText(zh ? '构建或检查失败' : 'Build or validation failed')).toBeVisible();
           await expect(failed.locator(diagnostics)).toBeVisible();

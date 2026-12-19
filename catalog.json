@@ -13,10 +13,13 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Antigravity CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Antigravity CLI.",
-      "commit": "e93bcff7a1b6f2849580bfc14c538ad944ef0ccc"
+      "commit": "90575df1fb17589f3b9620bb9c040660fce042c1"
     },
     "author": {
       "repository": "https://github.com/chrona-core/chrona-module-author",
+      "scenes": ["development"],
+      "notice": "具备应用管理权限，提交的改动需审批。",
+      "noticeEn": "Can manage apps. Submitted changes require review.",
       "title": "Author",
       "titleZh": "应用开发",
       "description": "创建、检查和提交 Chrona 应用材料。",
@@ -25,7 +28,7 @@
       "categoryZh": "开发工具",
       "icon": "hammer",
       "requires": [],
-      "commit": "715aba0d125983d8aba56e53f0363de9cf682ac2"
+      "commit": "5747939ea10a2ab280e5603af4afb4d9b86410bd"
     },
     "chat": {
       "repository": "https://github.com/chrona-core/chrona-module-chat",
@@ -39,7 +42,7 @@
       "requires": [
         "web"
       ],
-      "commit": "1bd68d5d346b2d9fcdc2ee5048e81146fff4e4dc"
+      "commit": "de3d2c2769f9e45dd988f75d7d2633e3a046585a"
     },
     "codex": {
       "repository": "https://github.com/chrona-core/chrona-module-codex",
@@ -53,7 +56,7 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
-      "commit": "9066220a8782972852397edbc14dd2d1f9462dba"
+      "commit": "1f79ddf0d865d2d61e02241460b7dbe90b4d48f9"
     },
     "device-access": {
       "repository": "https://github.com/chrona-core/chrona-module-device-access",
@@ -67,7 +70,7 @@
       "requires": [
         "web"
       ],
-      "commit": "236d6ce029b5acf61f9415ccf0b3f1d2bfa82b34"
+      "commit": "57d99a9c253d1618e817f67e148aef5c147a7290"
     },
     "direct": {
       "repository": "https://github.com/chrona-core/chrona-module-direct",
@@ -81,10 +84,13 @@
       "requires": [],
       "requirements": "需要兼容 OpenAI 的服务地址、API Key 和模型 ID。",
       "requirementsEn": "Requires an OpenAI-compatible endpoint, API key, and model ID.",
-      "commit": "0431e5968010f7d939201d667946c4cd592f139b"
+      "commit": "e11171c05c9a3ad658b9c6ae7edb4388c1548234"
     },
     "files": {
       "repository": "https://github.com/chrona-core/chrona-module-files",
+      "scenes": ["study","development"],
+      "notice": "可读写应用文档并保留历史。",
+      "noticeEn": "Reads and writes app documents and keeps their history.",
       "title": "Files",
       "titleZh": "文件",
       "description": "在浏览器中浏览、编辑和整理文档，并查看文件历史。",
@@ -97,7 +103,7 @@
       ],
       "requirements": "需要已启用的 Web 应用。",
       "requirementsEn": "Requires an active Web app.",
-      "commit": "0acf3de361a8021f7b27abc476e034dcf560ee06"
+      "commit": "a31b0eb8afd044d943d648f340248be131ae3688"
     },
     "mcp": {
       "repository": "https://github.com/chrona-core/chrona-module-mcp",
@@ -109,7 +115,7 @@
       "categoryZh": "开发工具",
       "icon": "plug",
       "requires": [],
-      "commit": "dcc5106eef6bdbdf5e46a45a86f15c941bc80e95"
+      "commit": "3f45c1303f767c32b4d8001d3fdcd2cdf87b832e"
     },
     "mind": {
       "repository": "https://github.com/chrona-core/chrona-module-mind",
@@ -123,11 +129,14 @@
       "requires": [
         "web"
       ],
-      "commit": "4cf425d74bfe9ed75a54d6411262a5f19c17aa40"
+      "commit": "590f4e48edbaa8371cf1cd4c6686c13de2d69252"
     },
     "notify": {
       "repository": "https://github.com/chrona-core/chrona-module-notify",
-      "commit": "e39fbf214f1074af86f403a256226ff42a37d60a",
+      "scenes": ["daily"],
+      "notice": "可读取活动与审批，需另配投递渠道。",
+      "noticeEn": "Reads activity and approvals. Configure delivery channels separately.",
+      "commit": "12a4b1b45ed67802f966efc70cca0e75d650a130",
       "title": "Notifications",
       "titleZh": "通知",
       "description": "统一管理通知、免打扰时段和投递渠道。",
@@ -149,7 +158,7 @@
       "requires": [],
       "requirements": "需要在 Chrona 主机安装 Pi 并完成模型认证。",
       "requirementsEn": "Requires Pi on the Chrona host and model authentication.",
-      "commit": "1110d1d81d694f3ec6931e6890fc523b20ac5344"
+      "commit": "5a907e1bace4206468a79a18a1b216be36afaa37"
     },
     "qq": {
       "repository": "https://github.com/chrona-core/chrona-module-qq",
@@ -164,10 +173,13 @@
         "chat",
         "notify"
       ],
-      "commit": "1c603ba70c4440545ce2623a39d458999a8f0ce3"
+      "commit": "6f2aa9e24d26775d78ecfedc9c2a43558acfd53f"
     },
     "remind": {
       "repository": "https://github.com/chrona-core/chrona-module-remind",
+      "scenes": ["daily","study"],
+      "notice": "可通过通知发送提醒，需要配置接收渠道。",
+      "noticeEn": "Sends reminders through Notifications. Set up a delivery channel.",
       "title": "Reminders",
       "titleZh": "提醒",
       "description": "创建一次性或重复提醒。",
@@ -179,7 +191,7 @@
         "web",
         "notify"
       ],
-      "commit": "51bbe938f01be9244e4c172350571f2ddd0c7f3b"
+      "commit": "5ddcbc3205176e0a54616de0ac225531975db84d"
     },
     "remote": {
       "repository": "https://github.com/chrona-core/chrona-module-remote",
@@ -193,7 +205,7 @@
       "requires": [],
       "requirements": "需要可访问的 Chrona Provider daemon 地址和配对凭据。",
       "requirementsEn": "Requires a reachable Chrona Provider daemon and pairing credentials.",
-      "commit": "c6efeea9512af81412da22576febd6fc9f837eb3"
+      "commit": "0866c7b6b705e601872a2fae85b57fb477ca9b76"
     },
     "store": {
       "repository": "https://github.com/chrona-core/chrona-module-store",
@@ -207,7 +219,7 @@
       "requires": [
         "web"
       ],
-      "commit": "0f2e787facafc9d7e131a37ba40be9209a1def00"
+      "commit": "eb8e600caa7e474bfbc015b4bca1cfa086646165"
     },
     "web": {
       "repository": "https://github.com/chrona-core/chrona-module-web",
@@ -219,7 +231,7 @@
       "categoryZh": "核心组件",
       "icon": "globe",
       "requires": [],
-      "commit": "3ca8c6343d43912350f22a58ad2dbb15a6bd049c"
+      "commit": "1d6b215b8f0c7019e87cf0f75381023b31307123"
     }
   }
 }

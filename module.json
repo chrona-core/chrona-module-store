@@ -16,6 +16,7 @@
   "content": true,
   "admin": true,
   "uses": [
+    "timers.set",
     "modules.compatibility",
     "web.page-set",
     "settings.kernel-update",
@@ -81,6 +82,13 @@
           "items"
         ]
       }
+    },
+    {
+      "name": "install-selected", "description": "Queue confirmed optional apps for background installation",
+      "visibility": ["owner"], "agentCallable": false, "idempotent": true,
+      "parameters": { "type": "object", "properties": { "items": { "type": "array",
+        "items": { "type": "object", "properties": { "name": { "type": "string" }, "commit": { "type": "string" } }, "required": ["name", "commit"], "additionalProperties": false } } }, "required": ["items"] },
+      "output": { "type": "object", "properties": { "accepted": { "type": "boolean" } }, "required": ["accepted"] }
     },
     {
       "name": "install",

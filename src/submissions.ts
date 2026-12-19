@@ -10,7 +10,8 @@ export type Request = { key: string; submitterHash: string; name: string; url: s
   moduleId: string | null; baseline: string | null; admissionId: string; receiptJson: string | null; callError: string | null };
 
 export const db = new Database(join(chrona.paths.data, 'official-material.sqlite'));
-db.exec(`CREATE TABLE IF NOT EXISTS git_submissions (
+db.exec(`CREATE TABLE IF NOT EXISTS selected_installs (name TEXT PRIMARY KEY, revision TEXT NOT NULL, state TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS git_submissions (
   key TEXT PRIMARY KEY, submitterHash TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL,
   commitId TEXT NOT NULL, moduleId TEXT, baseline TEXT, admissionId TEXT NOT NULL, receiptJson TEXT, callError TEXT
 );
