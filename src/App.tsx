@@ -343,7 +343,7 @@ export default defineChronaPage(function AppStore() {
     </Button>
   </Stack>;
   const categoryFilters = allItems.length > 0 && <div className="store-category-bar" role="group" aria-label={t('Categories', '应用分类')}>
-    {categories.map(cat => <button
+    {categories.map(cat => <Button variant="ghost"
       key={cat.value}
       type="button"
       className="store-category-pill"
@@ -352,7 +352,7 @@ export default defineChronaPage(function AppStore() {
     >
       <span>{cat.label}</span>
       <span className="store-category-count">{cat.count}</span>
-    </button>)}
+    </Button>)}
   </div>;
   const filters = <FilterBar
     searchValue={search}

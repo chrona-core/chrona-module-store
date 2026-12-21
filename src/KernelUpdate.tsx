@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, ItemRow, SectionPanel, StatusBanner, useConfirmation, useLocale, useModuleHost } from '@chrona/web-ui';
+import { Progress, Button, ItemRow, SectionPanel, StatusBanner, useConfirmation, useLocale, useModuleHost } from '@chrona/web-ui';
 
 type Build = { version: string; digest: string; commit: string | null; modified: boolean };
 type Status = {
@@ -67,7 +67,7 @@ export function KernelUpdate() {
         {phase === 'available' && <Button size="sm" disabled={busy} onClick={() => void send('download', item.digest)}>{t('Download', '仅下载')}</Button>}
         <Button size="sm" variant="primary" disabled={busy} onClick={() => void install()}>{t('Install when idle', '空闲时安装')}</Button>
       </>} />}
-    {phase === 'downloading' && item && <progress aria-label={messages.downloading} max={item.size} value={state!.received} />}
+    {phase === 'downloading' && item && <Progress aria-label={messages.downloading} max={item.size} value={state!.received} />}
     {!reconnect && (error || state?.error) && <StatusBanner tone="warning" title={t('Update unavailable', '暂时无法更新')}>{error || state?.error}</StatusBanner>}
   </SectionPanel>;
 }
