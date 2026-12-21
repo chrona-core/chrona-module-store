@@ -659,6 +659,7 @@ export default defineChronaPage(function AppStore() {
           </Stack>}
 
           {item.submission && <SectionPanel title={t('Submission receipt', '提交回执')}>
+            {item.approvalId && item.submission.state==='pending_approval' && item.submission.reviewReason && <StatusBanner tone="warning" title={t('Why approval is required', '需要审批的原因')}>{item.submission.reviewReason}</StatusBanner>}
             {item.submission.state === 'approved' && <Badge variant="success">{t('Approved', '已批准')}</Badge>}
             {item.submission.error && <StatusBanner tone="warning" title={item.submission.error} />}
             {['unknown', 'unconfirmed'].includes(item.submission.state) && <StatusBanner tone="warning" title={status.unconfirmed} />}
@@ -673,7 +674,7 @@ export default defineChronaPage(function AppStore() {
     })()}
 
     <AlertDialog open={Boolean(batchReview)} title={t('Update all apps?', '一键更新应用？')}
-      message={t('Includes all eligible apps across filters. Review approvals separately. The kernel is excluded.', '包含筛选范围外的可更新应用。审批仍需单独处理，不含内核。')}
+      message={t('Includes eligible apps across filters, not the kernel. This shared page cannot verify a direct owner action. Each update still requires approval.', '包含其他筛选范围内的应用，不含内核。当前共享页面无法单独核验用户操作，每项更新仍需审批。')}
       onClose={() => setBatchReview(undefined)} initialFocus={cancelUpdate}>
       {batchReview && <Stack>
         <SectionPanel title={t(`Ready to request (${candidates.length})`, `可申请更新（${candidates.length}）`)}>
@@ -683,7 +684,7 @@ export default defineChronaPage(function AppStore() {
         </SectionPanel>
         {batchReview.length > candidates.length && <strong>{t('Skipped', '本轮跳过')}</strong>}
         {batchReview.filter(item => !candidates.some(target => target.name === item.name)).map(item => {
-          const reason = item.approvalId ? status.pending_approval : item.updateBlocked ? item.updateError || t('No verified update order', '无法确认更新顺序')
+          const reason = item.approvalId ? [status.pending_approval,item.submission?.reviewReason].filter(Boolean).join(' · ') : item.updateBlocked ? item.updateError || t('No verified update order', '无法确认更新顺序')
             : item.status === 'checking' ? status.checking : item.missing.length ? t('Missing dependencies', '缺少依赖') + ' · ' + item.missing.join(', ')
             : item.updateError || (item.update && item.update !== 'available' ? updateLabels[item.update] : item.status === 'inactive' ? status.inactive : status.unconfirmed);
           return <div className="notification-body" key={item.name}>{item.name} · {reason}</div>;
@@ -697,7 +698,7 @@ export default defineChronaPage(function AppStore() {
     </AlertDialog>
 
     <AlertDialog open={Boolean(review)} title={t(`Update ${review?.title ?? ''}?`, `更新 ${review?.title ?? ''}？`)}
-      message={t('Chrona will review any new permissions or data migration.', '新增权限或数据迁移由 Chrona 审批。')}
+      message={t('This shared page cannot verify a direct owner action. After the build, review the update in Approvals before it takes effect.', '当前共享页面无法单独核验用户操作。构建通过后，仍需在审批中心批准更新才能生效。')}
       onClose={() => setReview(undefined)} initialFocus={cancelUpdate}>
       {review && <>
         <SectionPanel title={t('Update notes', '更新说明')}

@@ -31,11 +31,13 @@ test('[STORE-025] [STORE-023] [STORE-021] [WEB-069] review app batches, stop on 
       const all = page.getByRole('button', { name: zh ? '一键更新' : 'Update all', exact: true });
       await all.click();
       const batch = page.getByRole('alertdialog');
+      await expect(batch).toContainText(zh ? '每项更新仍需审批' : 'Each update still requires approval');
       await expect(batch).toContainText('Requires provider');
       await expect(batch).toContainText('broken');
       await expect(batch.getByRole('button', { name: zh ? '取消' : 'Cancel' })).toBeFocused();
       expect(await batch.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expect(batch).toContainText(zh ? '等待审批' : 'Awaiting approval');
+      await expect(batch).toContainText('Management entry not isolated');
       await expect(batch).toContainText(zh ? '可申请更新（3）' : 'Ready to request (3)');
       await page.keyboard.press('Escape');
       await expect(batch).toHaveCount(0);

@@ -14,6 +14,7 @@ const items = ['chat', 'web', 'blocked', 'pending', 'broken', 'later'].map((name
   installed: { id: name, hash: name }, missing: [], latestCommit: String(i).repeat(40), updateOrder: i === 0 ? 1 : i === 1 ? 0 : i,
   update: name === 'blocked' ? 'unavailable' : 'available', approvalId: name === 'pending' ? 'previous' : undefined,
   updateError: name === 'blocked' ? 'Requires provider' : undefined,
+  submission: name==='pending'?{state:'pending_approval',reviewReason:'Management entry not isolated'}:undefined,
 }));
 const requests: string[] = [];
 const host = { props: {}, async call(tool: string, args: { action: string; digest?: string; name: string; commit: string }) {

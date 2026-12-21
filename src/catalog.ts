@@ -47,7 +47,7 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   runtimeStatus?: string;
   installed?: { id: string; hash: string };
   retryReceiptId?: string;
-  submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string };
+  submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string; reviewReason?:string };
   update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'activation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
   updateError?: string;
   updateOrder?: number;

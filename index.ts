@@ -91,6 +91,7 @@ function submissionDetails({ request, receipt, call, stale, diagnostic }: Submis
   if (!request) return undefined;
   const active = !!receipt && receipt.member.moduleId === app?.id && receipt.member.hash === app?.activeHash;
   return { commit: materialRequest(request) ? request.commitId.slice('material:'.length) : request.commitId, requestKey: request.key, admissionId: request.admissionId, receiptId: receipt?.receiptId,
+    ...(!stale && !active && receipt?.state==='pending_approval' && 'reviewReason' in receipt && typeof receipt.reviewReason==='string' ? {reviewReason:receipt.reviewReason} : {}),
     state: active ? 'active' : stale ? 'unconfirmed' : receipt?.state ?? (request.callError ? 'failed' : call?.status ?? 'unknown'), error: diagnostic ?? request.callError ?? call?.error };
 }
 
