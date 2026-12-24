@@ -3,7 +3,7 @@ import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] use named packages exclusively when configured and fetch only changed, uncached Git tips otherwise', async () => {
+test('[STORE-027] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] queue confirmed revisions, use configured packages exclusively and fetch only changed, uncached Git tips otherwise', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
   const apps = ['broken', 'local', 'tracked'].map(name => ({ name, id: name, activeHash: 'active', status: 'active' }));
@@ -21,6 +21,7 @@ test('[STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] us
   let fixed: Record<string, unknown> | undefined;
   let retryId: string | undefined;
   let tool!: (event: unknown) => Promise<{ result: unknown }>;
+  let timer!: typeof tool;
   try {
     for (const app of apps) await mkdir(join(root, app.name));
     const run = (...args: string[]) => {
@@ -46,10 +47,11 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     mock.module('chrona/storage', () => ({ storage: { resource: (_name: string, kind: string) => kind === 'sqlite' ? () => new Database(':memory:') : root } }));
     mock.module('chrona', () => ({
       ModelError: Error, readItems: async () => apps,
-      on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; },
-      chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '../../release/store') }, self: { moduleId: 'store', hash: 'self' },
+      on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; if (name === 'timer') timer = handler; },
+      chrona: { paths: { data: root, content: root, module: root }, self: { moduleId: 'store', hash: 'self' },
         callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
         call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
+          if (target === 'timers.set') return {};
           if (target === 'modules.receipt') return fixed;
           if (target === 'modules.list') return { items: [] };
           if (target === 'modules.submit' && repository) {
@@ -81,6 +83,8 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
           throw new Error(target);
         } },
     }));
+    const catalog = await Bun.file(join(import.meta.dir, '../catalog.json')).json();
+    await Bun.write(join(root, 'catalog.json'), JSON.stringify(catalog));
     await import('../index');
     process.env.CHRONA_MODULE_RESOURCES = root;
     await mkdir(join(root, 'files'));
@@ -92,6 +96,26 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
       expect.objectContaining({ name: 'notify', status: 'unavailable' }),
       expect.objectContaining({ name: 'mind', status: 'unavailable' }),
     ]) });
+    await rm(join(root, 'notify'));
+    // A previously blocked selection must not swallow a new, explicitly confirmed revision.
+    apps.push({ name: 'web', id: 'web', activeHash: 'active', status: 'active' });
+    const selectFiles = () => tool({ caller: { kind: 'owner' }, id: 'install-selected',
+      args: { items: [{ name: 'files', commit: catalog.applications.files.commit }] } });
+    const filesOffer = async () => {
+      const reply = await tool({ caller: { kind: 'owner' }, id: 'catalog', args: { baseOnly: true } });
+      return (reply.result as { items: { name: string; queue?: string }[] }).items.find(item => item.name === 'files');
+    };
+    await selectFiles();
+    apps.pop();
+    await timer({ id: 'selected-installs' });
+    apps.push({ name: 'web', id: 'web', activeHash: 'active', status: 'active' });
+    await selectFiles();
+    expect(await filesOffer()).toMatchObject({ queue: 'blocked' });
+    catalog.applications.files.commit = 'f'.repeat(40);
+    await Bun.write(join(root, 'catalog.json'), JSON.stringify(catalog));
+    await selectFiles();
+    expect(await filesOffer()).toMatchObject({ queue: 'queued' });
+    apps.pop();
     delete process.env.CHRONA_MODULE_RESOURCES;
     const check = (name: string) => tool({ caller: { kind: 'owner' }, id: 'check-update', args: { name } });
     const [broken, local] = await Promise.all([check('broken'), check('local')]);

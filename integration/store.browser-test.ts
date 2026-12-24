@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { chmod, cp, mkdir, readFile, rm, symlink } from 'node:fs/promises';
+import { chmod, cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { expect, test, viewports } from '../../chrona-module-web/browser-test.fixture';
@@ -7,13 +7,13 @@ import { createInitialInstallationInstance } from '../../chrona-module-web/integ
 import { moduleInstallResultSchema } from '../../Chrona/packages/contracts/src/steward/module-lifecycle';
 import { moduleMaterialDigest, moduleMaterialRecord, snapshotModuleMaterial } from '../../Chrona/packages/kernel/src/modules/module-artifacts';
 import { moduleTemplate } from '../../chrona-module-author/template';
-import storeMeta from "../../release/store/meta.json";
 
 const workspace = resolve(import.meta.dir, '../..');
 
 type StoreInstance = Awaited<ReturnType<typeof createInitialInstallationInstance>>;
 type StorePage = Parameters<Parameters<typeof test>[2]>[0]['page'];
-const storeRoot = resolve(workspace, 'release/store');
+const storeRoot = process.env.CHRONA_TEST_STORE_RELEASE ?? resolve(workspace, 'release/store');
+const storeMeta = await Bun.file(join(storeRoot, 'meta.json')).json();
 async function copyProject(name: string, destination: string) {
   const root = join(workspace, 'chrona-module-' + name);
   await cp(root, destination, { recursive: true, filter: path => !['node_modules', '.git', '.chrona'].includes(path.split('/').at(-1)!) });
@@ -41,6 +41,12 @@ async function setCatalog(directory: string, catalog: unknown) {
 }
 const githubToken = 'synthetic-store-github';
 const githubAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${githubToken}`).toString('base64')}`;
+
+async function useFixtureGit(instance: StoreInstance, script: string) {
+  // Chrona prepends the interpreter directory to PATH. Keep the fixture Git first even when Bun and Git share a bin directory.
+  await symlink(process.execPath, join(instance.root, 'bin/bun'));
+  await writeFile(join(instance.root, 'bin/git'), script, { mode: 0o700 });
+}
 
 function gitAt(directory: string, ...args: string[]) {
   const result = Bun.spawnSync(['git', '-c', 'user.name=Store test', '-c', 'user.email=store@example.invalid', ...args], { cwd: directory });
@@ -97,11 +103,9 @@ test('[STORE-020] recover a failed first install after Store pauses and upgrades
     const catalog = await Bun.file(join(internal, 'catalog.json')).json();
     const entry = { ...catalog.applications.files, commit, unavailable: undefined, unavailableEn: undefined };
     await setCatalog(internal, { schema: 1, applications: { files: entry } });
-    const git = join(instance.root, 'bin/git');
-    await Bun.write(git, `#!/bin/sh
+    await useFixtureGit(instance, `#!/bin/sh
 exec "${Bun.which('git')}" -c protocol.https.allow=never -c "url.file://${source}.insteadOf=${entry.repository}" "$@"
 `);
-    await chmod(git, 0o700);
     await initialize(instance);
     const web = await install(instance, 'web');
     const store = await install(instance, 'store');
@@ -228,9 +232,8 @@ test('[STORE-006] [STORE-007] [DEVICE-005] [DEVICE-006] migrates the official De
     delete initialCatalog.applications['device-access'].historyMigration;
     await setCatalog(localStore, initialCatalog);
     await prepareBuild(instance, clean);
-    const bin = join(instance.root, 'bin');
     const useNew = join(instance.root, 'use-new');
-    await Bun.write(join(bin, 'git'), `#!/bin/sh
+    await useFixtureGit(instance, `#!/bin/sh
 source=${JSON.stringify(oldRepo)}
 if [ -f ${JSON.stringify(useNew)} ]; then source=${JSON.stringify(clean)}; fi
 case " $* " in
@@ -238,7 +241,6 @@ case " $* " in
   *) exec ${JSON.stringify(git)} -c protocol.https.allow=never "$@" ;;
 esac
 `);
-    await chmod(join(bin, 'git'), 0o700);
     await initialize(instance);
     const web = await install(instance, 'web');
     const store = await install(instance, 'store');
@@ -548,7 +550,7 @@ test('[STORE-026] [JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STO
     const fixtureToken = 'synthetic-store-github-read';
     const fixtureAuthorization = `Authorization: Basic ${Buffer.from(`x-access-token:${fixtureToken}`).toString('base64')}`;
     const providerRemotes = providers.map(({ directory, repository }) => `-c "url.file://${directory}.insteadOf=${repository}"`).join(' ');
-    await Bun.write(join(instance.root, 'bin/git'), `#!/bin/sh
+    await useFixtureGit(instance, `#!/bin/sh
 case " $* " in
   *" fetch "*" ${privateRepository} "*|*" ls-remote "*" ${privateRepository} "*)
     [ "$CHRONA_STORE_AUTHORIZATION" = '${fixtureAuthorization}' ] || exit 71
@@ -563,7 +565,6 @@ case " $* " in
 esac
 exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store.git" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web.git" ${providerRemotes} -c "url.file://${published}.insteadOf=${publishedUrl}" -c "url.file://${customSource}.insteadOf=${customUrl}" -c "url.file://${source}.insteadOf=https://github.com/chrona-core/chrona-module-files" -c "url.file://${storeSource}.insteadOf=https://github.com/chrona-core/chrona-module-store" -c "url.file://${webSource}.insteadOf=https://github.com/chrona-core/chrona-module-web" "$@"
 `);
-    await Bun.spawn(['chmod', '+x', join(instance.root, 'bin/git')]).exited;
     const setup = instance.start('setup', '--yes', '--no-open');
     const link = await setup.setupLink;
     if (!link) throw new Error((await setup.result).stderr);
@@ -1079,7 +1080,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     const second = await createInitialInstallationInstance('chrona-store-second-', 1);
     try {
       await second.prepareReleases({ store: internal });
-      await cp(join(instance.root, 'bin/git'), join(second.root, 'bin/git'));
+      await useFixtureGit(second, await readFile(join(instance.root, 'bin/git'), 'utf8'));
       const secondEmpty = second.start();
       await expect.poll(async () => { try { return (await second.get('/ready')).status; } catch { return 0; } }).toBe(200);
       expect((await secondEmpty.stop()).code).toBe(0);
@@ -1239,7 +1240,7 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] [STORE-015] render
 test('[STORE-029] review a named package in the registered Store without Git history', async ({ page }, info) => {
   const instance = await createInitialInstallationInstance('chrona-store-package-', 1);
   try {
-    await instance.prepareReleases({ store: process.env.CHRONA_TEST_STORE_RELEASE ?? storeRoot });
+    await instance.prepareReleases({ store: storeRoot });
     await initialize(instance);
     const web = await install(instance, 'web');
     await install(instance, 'store');

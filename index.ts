@@ -55,7 +55,10 @@ async function savedSubmission(request: Request): Promise<Submission> {
   const { receipt } = observed;
   if (receipt?.state === 'rejected' && (request.baseline === null || !receipt.approvalId || receipt.activationFailed)) {
     // Only show bounded diagnostics for this exact candidate. A report may have aged out.
-    const listing = await chrona.call('modules.list', { name: request.name, detail: true, limit: 1 }).catch(() => undefined);
+    const listing = await chrona.call('modules.list', { name: request.name, detail: true, limit: 1 }).catch(error => {
+      console.error(JSON.stringify({ component: 'store', event: 'submission_diagnostic_failed', app: request.name, error: String(error) }));
+      return undefined;
+    });
     const app = listing?.items[0];
     if (app && app.id === receipt.member.moduleId && 'versions' in app) {
       const version = app.versions.find(v => v.hash === receipt.member.hash && v.status === 'rejected');
@@ -65,9 +68,9 @@ async function savedSubmission(request: Request): Promise<Submission> {
   return { key: request.key, ...observed };
 }
 
-async function installSubmission(release: Release, app?: App): Promise<Submission> {
+async function installSubmission(release: Release, history: Request[], app?: App): Promise<Submission> {
   const action = release.package ? 'repository-install' : 'git-install';
-  const saved = requests(release).find(row => row.baseline === null && row.url === release.repository && [release.commit, localCommit(release.commit)].includes(row.commitId));
+  const saved = history.find(row => row.baseline === null && row.url === release.repository && [release.commit, localCommit(release.commit)].includes(row.commitId));
   if (saved) {
     const observed = await savedSubmission(saved);
     if (observed.receipt?.state !== 'approved' || observed.receipt.member.moduleId === app?.id) return observed;
@@ -76,8 +79,8 @@ async function installSubmission(release: Release, app?: App): Promise<Submissio
   return { key: requestKey([action, release.name, release.repository, release.commit]) };
 }
 
-async function updateSubmission(release: Release, app: App, exactCommit?: string) {
-  for (const row of requests(release)) {
+async function updateSubmission(history: Request[], app: App, exactCommit?: string) {
+  for (const row of history) {
     if (row.moduleId !== app.id || row.baseline !== app.activeHash) continue;
     const observed = await savedSubmission(row);
     if (observed.stale) return observed;
@@ -169,7 +172,8 @@ async function install(pinned: Release, release: Release, update?: UpdateTarget,
 async function submitRelease(pinned: Release, release: Release, update?: UpdateTarget, retryReceiptId?: string) {
   const apps = await listApps();
   const app = apps.find(row => row.name === release.name);
-  const installation = await installSubmission(pinned, app);
+  const history = requests(pinned);
+  const installation = await installSubmission(pinned, history, app);
   let offer = present(pinned, apps, installation);
   const archive = release.package;
   let upstream = { url: release.repository, branch: archive ? '' : release.branch ?? 'main' };
@@ -181,7 +185,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     if (!app || app.id !== update.moduleId || app.activeHash !== update.activeHash || app.status === 'migrating') {
       throw new ModelError('conflict', 'Installed version changed. Refresh the catalog.');
     }
-    const prior = await updateSubmission(release, app, release.commit);
+    const prior = await updateSubmission(history, app, release.commit);
     const mode = preparationKey(update.prepare);
     if (prior && (prior.key.match(/\/prepare-.*$/)?.[0] ?? '') !== mode) {
       throw new ModelError('conflict', 'Resume the original update with the same target Web version.');
@@ -323,15 +327,16 @@ async function suggestOrder(items: Offer[]) {
 
 async function catalogOffer(release: Release, apps: App[]) {
   const app = apps.find(row => row.name === release.name);
-  let offer = present(release, apps);
+  let offer: Offer | undefined;
   try {
-    if (release.commit) offer = present(release, apps, await installSubmission(release, app));
+    const history = requests(release);
+    offer = present(release, apps, release.commit ? await installSubmission(release, history, app) : undefined);
     if (!app?.activeHash || app.status === 'migrating') return offer;
-    const pending = await updateSubmission(release, app);
+    const pending = await updateSubmission(history, app);
     const check = await cachedUpdate(release, { ...app, activeHash: app.activeHash });
     if (pending) return presentUpdate({ ...offer, ...check }, pending, app);
     const self = app.id === chrona.self.moduleId;
-    const lastUpdate = requests(release).find(row => {
+    const lastUpdate = history.find(row => {
       if (row.moduleId !== app.id || row.baseline === null) return false;
       const saved = row.receiptJson ? JSON.parse(row.receiptJson) as Receipt : undefined;
       return saved?.member.hash === app.activeHash || (self && row.submitterHash !== chrona.self.hash &&
@@ -342,6 +347,7 @@ async function catalogOffer(release: Release, apps: App[]) {
     return { ...offer, ...check, update, ...(submission ? { submission } : {}) } satisfies Offer;
   } catch (error) {
     console.error(JSON.stringify({ component: 'store', event: 'catalog_status_failed', app: release.name, error: String(error) }));
+    offer ??= present(release, apps);
     return app?.activeHash ? { ...offer, update: 'unconfirmed' } as const : { ...offer, status: 'unconfirmed' } as const;
   }
 }
@@ -383,7 +389,9 @@ async function queueSelected(catalog: Release[], items: { name: string; commit: 
     }
   }
   db.transaction(() => {
-    for (const { name, commit } of items) db.run("INSERT OR IGNORE INTO selected_installs VALUES (?, ?, 'queued')", [name, commit]);
+    for (const { name, commit } of items) db.run(`INSERT INTO selected_installs (name, revision, state) VALUES (?, ?, 'queued')
+      ON CONFLICT(name) DO UPDATE SET revision=excluded.revision, state='queued'
+      WHERE selected_installs.revision<>excluded.revision`, [name, commit]);
   })();
   await wakeQueue(1500);
   return { accepted: true };
@@ -412,7 +420,10 @@ on('timer', async event => {
       }
       await install(release, release);
       set('submitted');
-    } catch { set('failed'); }
+    } catch (error) {
+      console.error(JSON.stringify({ component: 'store', event: 'selected_install_failed', app: name, error: String(error) }));
+      set('failed');
+    }
   }
   if (waiting) await wakeQueue(60_000);
   return { result: { waiting } };

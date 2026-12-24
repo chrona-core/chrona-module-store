@@ -88,7 +88,8 @@ async function inspect(release: Release, app: ActiveApp, workspace: Workspace, l
     await isAncestor(repository, migration.to, release.commit)) {
     return { ...result, latestCommit: release.commit, update: release.unavailable ? 'unavailable' : 'available', historyMigration: migration };
   }
-  if (!activeCanFollow || dirty || !await isAncestor(repository, head, latestCommit) && !await hasMigratedHead(release, app, workspace, head)) {
+  if (!activeCanFollow || dirty || (head !== sourceCommit && !await isAncestor(repository, head, latestCommit) &&
+    !await hasMigratedHead(release, app, workspace, head))) {
     const noIncoming = sourceCommit === latestCommit || await isAncestor(repository, latestCommit, sourceCommit);
     const approvedAhead = release.custom && !dirty && head === sourceCommit && sourceCommit !== latestCommit && noIncoming;
     return { ...result, update: approvedAhead ? 'ahead' : noIncoming ? 'local' : 'modified' };

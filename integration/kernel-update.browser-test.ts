@@ -10,7 +10,7 @@ test('[STORE-025] [STORE-023] [STORE-021] [WEB-069] review app batches, stop on 
       builder.onResolve({ filter: /^@chrona\/web-ui$/ }, () => ({ path: resolve(web, 'sdk/index.ts') }));
     } }] });
   const script = await bundle.outputs[0]!.text();
-  const styles = await Bun.file(resolve(web, 'style.css')).text() + await Bun.file(resolve(import.meta.dir, '../dist/page.css')).text();
+  const styles = await Bun.file(resolve(web, 'style.css')).text() + await Bun.file(resolve(import.meta.dir, '../src/store.css')).text();
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === '/test.js') return new Response(script, { headers: { 'content-type': 'text/javascript' } });
