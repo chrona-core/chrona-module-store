@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { chrona, ModelError } from 'chrona';
 import { githubUrl, privateGitToken } from './access';
 import { commitId, type Release, type Upstream, type Workspace } from './catalog';
-import { bindOrigin, commitFiles, fetchInstall, fetchUpstream, inspectRemote, isAncestor, moduleAtCommit, publishCommit, workspaceRemote, workspaceState } from './repository';
-import { db } from './submissions';
+import { bindOrigin, commitFiles, fetchInstall, fetchUpstream, inspectRemote, isAncestor, publishCommit, workspaceRemote, workspaceState } from './repository';
+import { db, contentPath, workspace as storeWorkspace } from './submissions';
 import type { App } from './updates';
 
 const slug = /^[a-z][a-z0-9-]{1,40}$/;
@@ -70,7 +70,7 @@ export async function githubVisibility(url: string) {
 export async function previewGitHub(input: string, expected?: string): Promise<Release> {
   const repo = githubUrl(input.trim());
   if (!repo || (expected !== undefined && !commitId.test(expected))) throw new ModelError('invalid', 'Enter an HTTPS GitHub repository URL');
-  const stage = await mkdtemp(join(chrona.paths.content, 'store-preview-'));
+  const stage = await mkdtemp(join(storeWorkspace, 'store-preview-'));
   try {
     const token = await privateGitToken(githubAccess);
     const { branch, commit } = await inspectRemote(stage, repo.url, token).catch(error => {
@@ -89,8 +89,8 @@ export async function previewGitHub(input: string, expected?: string): Promise<R
     const source = join(stage, 'source');
     await mkdir(source);
     await fetchInstall(source, release, commit);
-    const manifest = await moduleAtCommit(source, commit);
-    if (typeof manifest.name !== 'string' || !slug.test(manifest.name)) throw new ModelError('invalid', 'The selected GitHub commit has no valid Chrona module name');
+    const { candidate: manifest } = await chrona.call('modules.compatibility', { git: { dir: contentPath(source), commit } });
+    if (typeof manifest?.name !== 'string' || !slug.test(manifest.name)) throw new ModelError('invalid', 'The selected GitHub commit has no valid Chrona module name');
     return { ...release, name: manifest.name, title: manifest.name, description: typeof manifest.description === 'string' ? manifest.description.slice(0, 300) : '' };
   } finally { await rm(stage, { recursive: true, force: true }); }
 }
@@ -111,7 +111,7 @@ export async function previewPush(release: Release, workspace: Workspace) {
   const remote = githubUrl(workspace.upstream.url);
   if (!remote || remote.url !== release.repository) throw new ModelError('conflict', 'Push requires a configured GitHub repository');
   const preview = await previewPublication(workspace.repository, workspace.sourceCommit);
-  const before = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
+  const before = await fetchUpstream(storeWorkspace, workspace.repository, workspace.sourceCommit, workspace.upstream, release);
   if (before === preview.commit || !await isAncestor(workspace.repository, before, preview.commit)) {
     throw new ModelError('conflict', 'The approved commit must be ahead of the GitHub branch');
   }
@@ -125,7 +125,7 @@ export async function push(release: Release, workspace: Workspace, upstream: Ups
   if (preview.before !== before || preview.upstream.url !== upstream.url || preview.upstream.branch !== upstream.branch) {
     throw new ModelError('conflict', 'The GitHub branch changed. Preview the push again.');
   }
-  await publishCommit(chrona.paths.content, workspace.repository, upstream.url, preview.commit, token, upstream.branch);
+  await publishCommit(storeWorkspace, workspace.repository, upstream.url, preview.commit, token, upstream.branch);
   return { url: upstream.url };
 }
 
@@ -142,7 +142,7 @@ export async function publish(app: App, repository: string, commit: string, name
       throw new ModelError('conflict', 'Retry with the original repository name, visibility and approved version');
     }
     if (!existing.url) throw new ModelError('conflict', 'Repository creation outcome is unknown. Check GitHub before retrying.');
-    await publishCommit(chrona.paths.content, repository, existing.url, commit, token);
+    await publishCommit(storeWorkspace, repository, existing.url, commit, token);
     db.query('UPDATE published_git_sources SET pushed=1 WHERE module_id=?').run(app.id);
     await bindOrigin(repository, existing.url, 'main');
     return { url: existing.url };
@@ -157,7 +157,7 @@ export async function publish(app: App, repository: string, commit: string, name
   const created = githubUrl((await response.json()).html_url ?? '');
   if (!created || created.name.toLowerCase() !== name.toLowerCase()) throw new ModelError('conflict', 'GitHub returned an unexpected repository');
   db.query('UPDATE published_git_sources SET url=? WHERE module_id=?').run(created.url, app.id);
-  await publishCommit(chrona.paths.content, repository, created.url, commit, token);
+  await publishCommit(storeWorkspace, repository, created.url, commit, token);
   db.query('UPDATE published_git_sources SET pushed=1 WHERE module_id=?').run(app.id);
   await bindOrigin(repository, created.url, 'main');
   return { url: created.url };

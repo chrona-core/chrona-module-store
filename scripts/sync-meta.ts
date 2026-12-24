@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { inspectConfig } from '../../Chrona/apps/cli/src/config';
 import { launcherIcons } from '../../chrona-module-web/src/system/registered-pages';
 import { readCatalog } from '../src/catalog';
 import { storeIcons } from '../src/icons';
@@ -14,22 +15,12 @@ const displayFields = [...Object.keys(textLimits), 'icon'];
 const stale: string[] = [];
 
 for (const { name } of readCatalog(catalog)) {
-  const path = join(import.meta.dir, `../../chrona-module-${name}/meta.json`);
-  const meta = await Bun.file(path).json() as Record<string, unknown>;
-  if (!meta || meta.schema !== 1 || Object.keys(meta).some(key => key !== 'schema' && !displayFields.includes(key))) {
-    throw new Error(`Invalid metadata schema: ${path}`);
-  }
-  for (const [field, limit] of Object.entries(textLimits)) {
-    const value = meta[field];
-    if (typeof value !== 'string' || !value.trim() || value.length > limit) {
-      throw new Error(`Invalid ${field} in ${path}`);
-    }
-  }
-  if (Object.hasOwn(meta, 'icon')) {
+  const path = join(import.meta.dir, `../../chrona-module-${name}`);
+  const result = await inspectConfig('eval', path, { module: true });
+  const meta: Record<string, unknown> | undefined = 'declaration' in result ? result.declaration.metadata : undefined;
+  if (!meta) throw new Error(`Missing moduleConfig.metadata in ${path}`);
+  if (typeof meta.icon === 'string') {
     const { icon } = meta;
-    if (typeof icon !== 'string' || !/^[a-z][a-z0-9-]{1,40}$/.test(icon)) {
-      throw new Error(`Invalid icon in ${path}`);
-    }
     const storeIcon = storeIcons.get(icon);
     const webIcon = launcherIcons.get(icon);
     if (!storeIcon || !webIcon || storeIcon.displayName !== webIcon.displayName) {

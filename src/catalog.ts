@@ -1,3 +1,7 @@
+import type { ChronaCalls } from 'chrona';
+
+type RepositoryEntry = NonNullable<ChronaCalls['modules.compatibility']['output']['repository']>[number];
+
 export type HistoryMigration = { from: string; to: string };
 
 export type Release = {
@@ -11,6 +15,7 @@ export type Release = {
   icon?: string;
   commit: string;
   repository: string;
+  package?: RepositoryEntry;
   historyMigration?: HistoryMigration;
   private?: true;
   custom?: boolean;
@@ -43,11 +48,14 @@ export type Offer = Pick<Release, 'name' | 'title' | 'titleZh' | 'description' |
   latestCommit?: string;
   officialUrl?: string;
   workspace?: Workspace;
-  source?: 'official' | 'github' | 'github-private' | 'github-public' | 'github-auth' | 'remote' | 'local';
+  source?: string;
+  version?: string;
+  installedVersion?: string;
+  sha256?: string;
   runtimeStatus?: string;
   installed?: { id: string; hash: string };
   retryReceiptId?: string;
-  submission?: { commit: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string; reviewReason?:string };
+  submission?: { commit: string; hash?: string; requestKey: string; admissionId: string; receiptId?: string; state: string; error?: string; reviewReason?:string };
   update?: 'unchecked' | 'current' | 'available' | 'ahead' | 'local' | 'modified' | 'unknown' | 'unavailable' | 'check_failed' | 'submission_failed' | 'validation_failed' | 'activation_failed' | 'not_approved' | 'updated' | 'unconfirmed';
   updateError?: string;
   updateOrder?: number;
@@ -81,6 +89,15 @@ function readHistoryMigration(value: unknown, commit: string, name: string): His
     throw new Error(`Invalid official history migration: ${name}`);
   }
   return { from: value.from, to: value.to };
+}
+
+export function repositoryRelease(entry: RepositoryEntry): Release {
+  const { name, manifest, source, sha256 } = entry;
+  const providers = Object.keys(manifest.requires ?? {}).map(key => key.split('.')[0]);
+  // The existing Web selection field carries an opaque revision bound to both source and archive.
+  return { name, title: name, description: typeof manifest.description === 'string' ? manifest.description : '',
+    category: source, package: entry, repository: '', commit: `repository:${source}:${sha256}`,
+    requires: [...new Set(providers.filter(provider => provider !== 'kernel' && provider !== name))] };
 }
 
 export function readCatalog(value: unknown): Release[] {

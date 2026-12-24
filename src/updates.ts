@@ -1,10 +1,8 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
 import { chrona, ModelError } from 'chrona';
-import { compareCommits, ensureUpstream, fetchInstall, fetchUpstream, findOfficialMaterial, isAncestor, moduleAtCommit, readCommitNotes, workspaceState } from './repository';
-import { admit, confirmActivatedMigration, db, migrationsFromWorkspaceHead, observe, requests, type Receipt, type Target } from './submissions';
-import { commitId, type HistoryMigration, type Offer, type Release, type Workspace } from './catalog';
-import { githubUrl, privateGitToken } from './access';
+import { compareCommits, ensureUpstream, fetchUpstream, isAncestor, readCommitNotes, workspaceState } from './repository';
+import { admit, confirmActivatedMigration, db, workspace as storeWorkspace, migrationsFromWorkspaceHead, observe, requests, type Receipt, type Target } from './submissions';
+import { type HistoryMigration, type Offer, type Release, type Workspace } from './catalog';
+import { githubUrl } from './access';
 
 export type App = { name: string; id: string; activeHash: string | null; status: string; description?: string };
 export type ActiveApp = App & { activeHash: string };
@@ -13,63 +11,16 @@ type Check = Pick<Offer, 'latestCommit' | 'officialUrl' | 'updateError' | 'works
   historyMigration?: HistoryMigration;
 };
 
-// Keep the old Store's exact material evidence available for legacy Git onboarding.
-db.exec(`CREATE TABLE IF NOT EXISTS official_material (repository TEXT NOT NULL, commit_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(repository, commit_id));
-CREATE TABLE IF NOT EXISTS baselines (module_id TEXT NOT NULL, repository TEXT NOT NULL, commit_id TEXT NOT NULL, hash TEXT NOT NULL, PRIMARY KEY(module_id, repository, hash));
-CREATE TABLE IF NOT EXISTS legacy_git_sources (module_id TEXT NOT NULL, url TEXT NOT NULL, hash TEXT NOT NULL,
-  verified INTEGER NOT NULL, PRIMARY KEY(module_id, url, hash));
-CREATE TABLE IF NOT EXISTS git_checks (module_id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL);`);
-const knownLegacy = db.query<{ commit: string }, [string, string, string]>('SELECT commit_id AS "commit" FROM baselines WHERE module_id=? AND repository=? AND hash=?');
-const matchingMaterials = db.query<{ commit: string }, [string, string]>('SELECT commit_id AS "commit" FROM official_material WHERE repository=? AND hash=? LIMIT 2');
-const legacyOrigin = db.query('SELECT 1 FROM legacy_git_sources WHERE module_id=? AND url=? AND verified=1 LIMIT 1');
-const seededLegacy = db.query<{ verified: number }, [string, string, string]>('SELECT verified FROM legacy_git_sources WHERE module_id=? AND url=? AND hash=?');
-const saveLegacy = db.query('INSERT OR REPLACE INTO legacy_git_sources VALUES (?, ?, ?, ?)');
+db.exec('CREATE TABLE IF NOT EXISTS git_checks (module_id TEXT PRIMARY KEY, hash TEXT NOT NULL, result TEXT NOT NULL)');
 const savedCheck = db.query<{ hash: string; result: string }, [string]>('SELECT hash, result FROM git_checks WHERE module_id=?');
 
 function exactTarget(app: ActiveApp): Target {
   return { name: app.name, moduleId: app.id, expectedActiveHash: app.activeHash };
 }
 
-async function discoverInstalledCommit(release: Release, app: ActiveApp, admissionId: string, root: string, gitDir: string) {
-  const path = `${basename(root)}/installed`;
-  await chrona.call('modules.source', { moduleId: app.id, hash: app.activeHash, admissionId, to: path });
-  return findOfficialMaterial(gitDir, release, join(chrona.paths.content, path));
-}
-
-async function readWorkspace(release: Release, app: ActiveApp) {
+async function readWorkspace(app: ActiveApp) {
   const admissionId = await admit(exactTarget(app), `store:source:${crypto.randomUUID()}`);
   const selector = { format: 'git' as const, moduleId: app.id, hash: app.activeHash, admissionId };
-  const matches = matchingMaterials.all(release.repository, app.activeHash);
-  const seedCommit = knownLegacy.get(app.id, release.repository, app.activeHash)?.commit ?? (matches.length === 1 ? matches[0]?.commit : undefined);
-  const checked = seededLegacy.get(app.id, release.repository, app.activeHash);
-  const knownCommit = !checked && seedCommit && commitId.test(seedCommit) ? seedCommit : undefined;
-  const submitted = requests(release).some(row => row.receiptJson && (JSON.parse(row.receiptJson) as Receipt).member.hash === app.activeHash);
-  // A migration source must be retained locally. The official remote may no longer serve that commit.
-  const rewrittenSeed = release.historyMigration && knownCommit === release.historyMigration.from;
-  if (!release.custom && !rewrittenSeed && !checked?.verified && !submitted && (!release.private || await privateGitToken())) {
-    const root = await mkdtemp(join(chrona.paths.content, 'store-seed-'));
-    const gitDir = join(root, 'source');
-    try {
-      await mkdir(gitDir);
-      if (knownCommit) await fetchInstall(gitDir, release, knownCommit);
-      const match = knownCommit ?? await discoverInstalledCommit(release, app, admissionId, root, gitDir);
-      if (match) {
-        const source = await chrona.call('modules.source', { ...selector, seed: { dir: `${basename(root)}/source`, commit: match } });
-        if ('sourceCommit' in source && source.moduleId === app.id && source.hash === app.activeHash && source.sourceCommit === match) {
-          saveLegacy.run(app.id, release.repository, app.activeHash, 1);
-          return source;
-        }
-        saveLegacy.run(app.id, release.repository, app.activeHash, 0);
-      }
-    } catch (error) {
-      // A rejected seed can fall back to retained local source. Keep a network failure visible.
-      if (!(error instanceof ModelError) || !['conflict', 'invalid'].includes(error.code)) throw error;
-      if (knownCommit) saveLegacy.run(app.id, release.repository, app.activeHash, 0);
-      console.error(JSON.stringify({ component: 'store', event: 'legacy_seed_rejected', app: app.name, error: error.message }));
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }
   const source = await chrona.call('modules.source', selector);
   if (!('repository' in source) || source.moduleId !== app.id || source.hash !== app.activeHash) {
     throw new ModelError('conflict', 'Chrona did not return the exact Git workspace');
@@ -78,12 +29,11 @@ async function readWorkspace(release: Release, app: ActiveApp) {
 }
 
 export async function openWorkspace(release: Release, app: ActiveApp, configure = true): Promise<Workspace> {
-  const source = await readWorkspace(release, app);
+  const source = await readWorkspace(app);
   const { repository, sourceCommit } = source;
   const catalogUpstream = { url: release.repository, branch: release.branch ?? 'main' };
   let workspace: Workspace = { repository, sourceCommit, upstream: catalogUpstream };
   if (source.upstream) workspace = { ...workspace, upstream: source.upstream, origin: 'host' };
-  else if (legacyOrigin.get(app.id, release.repository)) workspace.origin = 'store';
   else {
     for (const request of requests(release)) {
       if (request.moduleId && request.moduleId !== app.id) continue;
@@ -91,7 +41,7 @@ export async function openWorkspace(release: Release, app: ActiveApp, configure 
       if (receipt?.member.moduleId !== app.id || receipt.state === 'rejected') continue;
       // A matching approved source also proves activation if the receipt is temporarily unavailable.
       const selected = receipt.member.hash === app.activeHash && receipt.member.sourceCommit === sourceCommit;
-      if (receipt.state === 'approved' || selected) {
+      if (selected || receipt.state === 'approved' && receipt.member.selected) {
         workspace = { ...workspace, origin: 'store', upstream: { url: request.url, branch: request.branch } };
         break;
       }
@@ -129,10 +79,7 @@ async function hasMigratedHead(release: Release, app: ActiveApp, workspace: Work
 async function inspect(release: Release, app: ActiveApp, workspace: Workspace, latestCommit: string): Promise<Check> {
   const { repository, sourceCommit, upstream, origin } = workspace;
   const result = { workspace, latestCommit, officialUrl: upstream.url };
-  if (!origin) {
-    const prior = db.query('SELECT 1 FROM baselines WHERE module_id=? AND repository=? LIMIT 1').get(app.id, release.repository);
-    return { ...result, update: prior ? 'modified' : 'unknown' };
-  }
+  if (!origin) return { ...result, update: 'unknown' };
   const activeCanFollow = await isAncestor(repository, sourceCommit, latestCommit);
   const { head, dirty } = await workspaceState(repository);
   const migration = release.historyMigration;
@@ -156,17 +103,27 @@ function saveCheck(app: ActiveApp, result: Check) {
   return result;
 }
 
-export function failedCheck(app: ActiveApp, error: unknown, workspace?: Workspace, source?: Offer['source']) {
+export function failedCheck(app: ActiveApp, error: unknown, workspace?: Workspace, source?: Offer['source'], archive = false) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(JSON.stringify({ component: 'store', event: 'update_check_failed', app: app.name, error: message }));
-  return saveCheck(app, { update: 'check_failed', workspace, source, updateError: message.slice(0, 500) });
+  const check: Check = { update: 'check_failed', workspace, source, updateError: message.slice(0, 500) };
+  return archive ? check : saveCheck(app, check);
 }
 
 export async function checkUpdate(release: Release, app: ActiveApp, source?: Offer['source'],
-  resolved?: { workspace?: Workspace; discoveredHead?: string }): Promise<Check> {
+  resolved?: { workspace?: Workspace; discoveredHead?: string; prepare?: boolean }): Promise<Check> {
   let result: Check;
   let workspace = resolved?.workspace;
   try {
+    if (release.package) {
+      const { source, version, installedVersion, manifest } = release.package;
+      if (!installedVersion) return { source, update: 'unknown' };
+      const order = Bun.semver.order(version, installedVersion);
+      if (order <= 0) return { source, update: order === 0 ? 'current' : 'ahead' };
+      const check: Check = { source, latestCommit: release.commit, update: 'available' };
+      if (!resolved?.prepare) await checkCompatibility(check, app, manifest);
+      return check;
+    }
     workspace ??= await openWorkspace(release, app);
     if (release.custom && !source) {
       const url = workspace.upstream.url;
@@ -180,12 +137,13 @@ export async function checkUpdate(release: Release, app: ActiveApp, source?: Off
     }
     if (!workspace.upstream.url) result = { update: 'unchecked', workspace };
     else {
-      const latestCommit = await fetchUpstream(chrona.paths.content, workspace.repository, workspace.sourceCommit, workspace.upstream, release, resolved?.discoveredHead);
+      const latestCommit = await fetchUpstream(storeWorkspace, workspace.repository, workspace.sourceCommit, workspace.upstream, release, resolved?.discoveredHead);
       result = await inspect(release, app, workspace, latestCommit);
-      if (result.update === 'available') await checkCompatibility(result, app, workspace);
+      if (resolved?.prepare) return result;
+      if (result.update === 'available') await checkCompatibility(result, app);
     }
   } catch (error) {
-    return failedCheck(app, error, workspace, checkSource(release, workspace, source));
+    return failedCheck(app, error, workspace, release.package?.source ?? checkSource(release, workspace, source), !!release.package);
   }
   return saveCheck(app, { ...result, source: checkSource(release, result.workspace, source) });
 }
@@ -194,12 +152,13 @@ function checkSource(release: Release, workspace?: Workspace, source?: Offer['so
   return !release.custom && workspace?.origin && workspace.upstream.url === release.repository ? 'official' : source;
 }
 
-async function checkCompatibility(result: Check, app: ActiveApp, workspace: Workspace) {
-  const manifest = await moduleAtCommit(workspace.repository, result.latestCommit!);
-  if (manifest.name !== app.name) throw new Error('Candidate manifest name differs from installed application');
-  const { blockers, warnings, dependencyConflict } = await chrona.call('modules.compatibility', { manifest });
+async function checkCompatibility(result: Check, app: ActiveApp, manifest?: Record<string, unknown>) {
+  const { candidate, blockers, warnings, dependencyConflict } = await chrona.call('modules.compatibility',
+    manifest ? { manifest } : { git: { moduleId: app.id, commit: result.latestCommit! } });
+  const selected = manifest ?? candidate;
+  if (selected?.name !== app.name) throw new Error('Candidate manifest name differs from installed application');
   if (!blockers.length || dependencyConflict) {
-    const { provides, requires } = manifest as NonNullable<Offer['candidateContracts']>;
+    const { provides, requires } = selected as NonNullable<Offer['candidateContracts']>;
     result.candidateContracts = { name: app.name, provides, requires };
   }
   if (blockers.length) result.update = 'unavailable';
@@ -207,6 +166,7 @@ async function checkCompatibility(result: Check, app: ActiveApp, workspace: Work
 }
 
 export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Check> {
+  if (release.package) return checkUpdate(release, app);
   const saved = savedCheck.get(app.id);
   if (!saved) return { update: 'unchecked' };
   const previous = JSON.parse(saved.result) as Check;
@@ -214,7 +174,7 @@ export async function cachedUpdate(release: Release, app: ActiveApp): Promise<Ch
     // Providers and the kernel can change without changing this app or the cached Git tip.
     if (previous.workspace && previous.latestCommit && (previous.update === 'available' || previous.update === 'unavailable' && previous.updateError)) {
       const result: Check = { ...previous, update: 'available', candidateContracts: undefined, updateError: undefined };
-      await checkCompatibility(result, app, previous.workspace);
+      await checkCompatibility(result, app);
       return result;
     }
     return previous;

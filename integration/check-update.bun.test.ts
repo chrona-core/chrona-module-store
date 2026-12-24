@@ -1,13 +1,21 @@
+import { Database } from 'bun:sqlite';
 import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-015] [STORE-024] [STORE-026] isolate discovery failures and fetch only changed, uncached branch tips', async () => {
+test('[STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] use named packages exclusively when configured and fetch only changed, uncached Git tips otherwise', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
   const apps = ['broken', 'local', 'tracked'].map(name => ({ name, id: name, activeHash: 'active', status: 'active' }));
   const path = process.env.PATH;
+  const resources = process.env.CHRONA_MODULE_RESOURCES;
   let blockers: string[] = [];
+  let candidateGit: unknown;
+  const entry = { name: 'sample', version: '1.2.0', source: 'lab', sha256: 'a'.repeat(64),
+    manifest: { name: 'sample', description: 'Sample archive', requires: { 'kernel.lifecycle': '^1', 'local.api': '^1' } } };
+  let repository: (typeof entry & { installedVersion?: string })[] | undefined;
+  let admission: { name: string; moduleId: string | null; expectedActiveHash: string | null };
+  const archives: { name: string; dir: string; intent: { requireApproval?: true }; repository: unknown }[] = [];
   const submitted: string[] = [];
   let outcome = 'failed';
   let fixed: Record<string, unknown> | undefined;
@@ -35,26 +43,56 @@ case "$*" in
 esac
 exec '${git}' "$@"\n`, { mode: 0o755 });
     process.env.PATH = `${root}:${path}`;
+    mock.module('chrona/storage', () => ({ storage: { resource: (_name: string, kind: string) => kind === 'sqlite' ? () => new Database(':memory:') : root } }));
     mock.module('chrona', () => ({
       ModelError: Error, readItems: async () => apps,
       on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; },
-      chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '..') }, self: { moduleId: 'store', hash: 'self' },
+      chrona: { paths: { data: root, content: root, module: join(import.meta.dir, '../../release/store') }, self: { moduleId: 'store', hash: 'self' },
         callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
         call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
           if (target === 'modules.receipt') return fixed;
           if (target === 'modules.list') return { items: [] };
+          if (target === 'modules.submit' && repository) {
+            const { item } = args as unknown as { item: typeof archives[number] };
+            archives.push(item);
+            fixed = { receiptId: 'receipt', requestKey: options!.key, admissionId: 'admission', state: 'pending_approval', approvalId: 'review',
+              submitter: { moduleId: 'store', hash: 'self' }, member: { ...admission, moduleId: 'sample-id', hash: admission.expectedActiveHash ? 'new' : 'baseline' } };
+            return fixed;
+          }
           if (target === 'modules.submit') {
             retryId = (args as unknown as { item: { retryReceiptId?: string } }).item.retryReceiptId;
             submitted.push(options!.key);
             throw new Error('lost response');
           }
-          if (target === 'modules.compatibility') return { blockers, warnings: [], dependencyConflict: !!blockers.length };
-          if (target === 'modules.admit') return { admissionId: 'admission' };
+          if (target === 'modules.compatibility') {
+            if ('repository' in args) return { blockers: [], warnings: [], ...(repository && { repository }) };
+            if (repository) {
+              expect(args).toEqual({ manifest: entry.manifest });
+              return { blockers, warnings: [] };
+            }
+            candidateGit = (args as { git?: unknown }).git;
+            return { candidate: { name: 'tracked' }, blockers, warnings: [], dependencyConflict: !!blockers.length };
+          }
+          if (target === 'modules.admit') {
+            admission = (args as unknown as { target: typeof admission }).target;
+            return { admissionId: 'admission' };
+          }
           if (target === 'modules.source') return { ...args, repository: join(root, args.moduleId), sourceCommit: installed };
           throw new Error(target);
         } },
     }));
     await import('../index');
+    process.env.CHRONA_MODULE_RESOURCES = root;
+    await mkdir(join(root, 'files'));
+    await writeFile(join(root, 'files', 'module.json'), '{}');
+    await writeFile(join(root, 'notify'), 'invalid package directory');
+    const { result } = await tool({ caller: { kind: 'owner' }, id: 'catalog', args: { baseOnly: true } });
+    expect(result).toMatchObject({ items: expect.arrayContaining([
+      expect.objectContaining({ name: 'files', status: 'available' }),
+      expect.objectContaining({ name: 'notify', status: 'unavailable' }),
+      expect.objectContaining({ name: 'mind', status: 'unavailable' }),
+    ]) });
+    delete process.env.CHRONA_MODULE_RESOURCES;
     const check = (name: string) => tool({ caller: { kind: 'owner' }, id: 'check-update', args: { name } });
     const [broken, local] = await Promise.all([check('broken'), check('local')]);
     expect(broken.result).toMatchObject({ update: 'check_failed', updateError: 'Git ls-remote failed' });
@@ -63,11 +101,12 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     expect(await calls()).toEqual([' ls-remote ']);
     expect((await check('tracked')).result).toMatchObject({ update: 'current' });
     expect(await calls()).toEqual([' ls-remote ', ' ls-remote ']);
-    await writeFile(join(root, 'remote/module.json'), JSON.stringify({ manifestVersion: 1, name: 'tracked', version: '1.0.0', entry: 'index.ts', keepAlive: true }));
-    run('-C', 'remote', 'add', 'module.json');
+    await writeFile(join(root, 'remote/module.config.ts'), 'export const moduleConfig = { name: "tracked" };');
+    run('-C', 'remote', 'add', 'module.config.ts');
     run('-C', 'remote', 'commit', '-m', 'incoming');
     blockers = ['tracked requires web.pages ^2; actual: 1.0.0'];
     expect((await check('tracked')).result).toMatchObject({ update: 'unavailable', updateError: blockers[0] });
+    expect(candidateGit).toEqual({ moduleId: 'tracked', commit: run('-C', 'remote', 'rev-parse', 'HEAD') });
     blockers = [];
     const { cachedUpdate } = await import('../src/updates');
     const { customRelease } = await import('../src/github');
@@ -109,8 +148,57 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     expect((await check('tracked')).result).toMatchObject({ update: 'modified' });
     expect((await calls())?.filter(call => call === ' fetch ')).toHaveLength(1);
     expect(await cachedUpdate(customRelease(apps[0]!), apps[0]!)).toEqual(broken.result);
+
+    const invoke = async (id: string, args = {}) => (await tool({ caller: { kind: 'owner' }, id, args })).result;
+    const { saveCustomRelease } = await import('../src/github');
+    saveCustomRelease(customRelease(apps[2]!));
+    const gitCalls = await calls();
+    repository = [];
+    expect(await invoke('catalog')).toEqual({ items: [] });
+    await expect(check('tracked')).rejects.toThrow();
+    repository = [entry];
+    const { items } = await invoke('catalog') as { items: { commit: string }[] };
+    expect(items).toMatchObject([{ name: 'sample', status: 'available', source: 'lab', version: '1.2.0', sha256: entry.sha256, missing: [] }]);
+    const selected = { name: entry.name, commit: items[0]!.commit };
+    repository = [{ ...entry, source: 'another' }];
+    await expect(invoke('install', selected)).rejects.toThrow();
+    repository = [{ ...entry, sha256: 'b'.repeat(64) }];
+    await expect(invoke('install', selected)).rejects.toThrow();
+    repository = [entry];
+    expect(await invoke('install', selected)).toMatchObject({ item: { status: 'pending_approval', approvalId: 'review' } });
+    expect(admission!).toEqual({ name: entry.name, moduleId: null, expectedActiveHash: null });
+    expect(await invoke('catalog')).toMatchObject({ items: [{ approvalId: 'review' }] });
+    expect(archives[0]!.intent.requireApproval).toBeUndefined();
+    fixed = { ...fixed, state: 'approved', approvalId: null };
+    apps.push({ name: entry.name, id: 'sample-id', activeHash: 'baseline', status: 'active' });
+    repository = [{ ...entry, installedVersion: entry.version }];
+    expect(await invoke('check-update', { name: entry.name })).toMatchObject({ update: 'current' });
+    const target = { ...selected, moduleId: 'sample-id', activeHash: 'baseline' };
+    await expect(invoke('update', target)).rejects.toThrow();
+    repository = [{ ...entry, installedVersion: '1.10.0' }];
+    expect(await invoke('check-update', { name: entry.name })).toMatchObject({ update: 'ahead' });
+    repository = [{ ...entry, installedVersion: '1.1.0' }];
+    blockers = ['Incompatible package'];
+    expect(await invoke('check-update', { name: entry.name })).toMatchObject({ update: 'unavailable', updateError: blockers[0] });
+    blockers = [];
+    expect(await invoke('check-update', { name: entry.name })).toMatchObject({ update: 'available', latestCommit: selected.commit });
+    await expect(invoke('update', { ...target, activeHash: 'stale' })).rejects.toThrow();
+    await expect(invoke('update', { ...target, commit: 'b'.repeat(64) })).rejects.toThrow();
+    expect(await invoke('update', target)).toMatchObject({ item: { approvalId: 'review', submission: { state: 'pending_approval' } } });
+    expect(admission!).toEqual({ name: entry.name, moduleId: 'sample-id', expectedActiveHash: 'baseline' });
+    await invoke('update', target);
+    expect(archives).toHaveLength(2);
+    expect(archives[1]!.intent.requireApproval).toBe(true);
+    for (const item of archives) {
+      expect(item.repository).toEqual({ source: 'lab', sha256: entry.sha256 });
+      expect(item).not.toHaveProperty('commit');
+      expect(item.dir).toMatch(/^git-[a-f0-9]{64}$/);
+    }
+    expect(await calls()).toEqual(gitCalls);
   } finally {
     process.env.PATH = path;
+    if (resources === undefined) delete process.env.CHRONA_MODULE_RESOURCES;
+    else process.env.CHRONA_MODULE_RESOURCES = resources;
     mock.restore();
     await rm(root, { recursive: true, force: true });
   }

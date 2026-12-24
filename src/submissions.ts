@@ -1,15 +1,17 @@
-import { Database } from 'bun:sqlite';
+import { storage } from 'chrona/storage';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { relative, sep } from 'node:path';
 import { chrona, ModelError, type ChronaCalls } from 'chrona';
-import type { HistoryMigration, Release } from './catalog';
+import { commitId, type HistoryMigration, type Release } from './catalog';
 
 export type Receipt = ChronaCalls['modules.receipt']['output'];
 export type Target = ChronaCalls['modules.admit']['args']['target'];
 export type Request = { key: string; submitterHash: string; name: string; url: string; branch: string; commitId: string;
   moduleId: string | null; baseline: string | null; admissionId: string; receiptJson: string | null; callError: string | null };
 
-export const db = new Database(join(chrona.paths.data, 'official-material.sqlite'));
+export const db = storage.resource('submissions', 'sqlite')();
+export const workspace = storage.resource('workspace', 'tree');
+export const contentPath = (path: string) => relative(chrona.paths.content, path).split(sep).join('/');
 db.exec(`CREATE TABLE IF NOT EXISTS selected_installs (name TEXT PRIMARY KEY, revision TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS git_submissions (
   key TEXT PRIMARY KEY, submitterHash TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL,
@@ -20,7 +22,9 @@ CREATE TABLE IF NOT EXISTS git_history_migrations (
   requestKey TEXT PRIMARY KEY, oldCommit TEXT NOT NULL, newBase TEXT NOT NULL, activated INTEGER NOT NULL DEFAULT 0
 );`);
 
-export const requestKey = (parts: unknown[]) => `store:${createHash('sha256').update(JSON.stringify([chrona.self.hash, ...parts])).digest('hex')}`;
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const requestKey = (parts: unknown[]) => `store:${digest([chrona.self.hash, ...parts])}`;
+export const preparationKey = (prepare?: { web?: string }) => prepare ? '/prepare-' + digest(prepare).slice(-32) : '';
 
 export async function admit(target: Target, key: string) {
   return (await chrona.call('modules.admit', {
@@ -47,7 +51,8 @@ export async function callStatus(key: string) {
 }
 
 export function requests(release: Release) {
-  return db.query<Request, [string]>('SELECT * FROM git_submissions WHERE name=? ORDER BY rowid DESC').all(release.name);
+  return db.query<Request, [string]>('SELECT * FROM git_submissions WHERE name=? ORDER BY rowid DESC').all(release.name)
+    .filter(row => row.commitId.startsWith('repository:') === !!release.package);
 }
 
 export function requestMigration(key: string) {
@@ -84,8 +89,8 @@ export function rememberReceipt(request: Request, receipt: Receipt) {
     receipt.submitter.moduleId !== chrona.self.moduleId || receipt.submitter.hash !== request.submitterHash ||
     member.name !== request.name || (request.moduleId !== null && member.moduleId !== request.moduleId) ||
     member.expectedActiveHash !== request.baseline ||
-    member.sourceCommit !== (request.commitId.startsWith('material:') ? undefined : request.commitId)) {
-    throw new ModelError('conflict', 'Submission receipt does not match the selected Git commit and baseline');
+    member.sourceCommit !== (commitId.test(request.commitId) ? request.commitId : undefined)) {
+    throw new ModelError('conflict', 'Submission receipt does not match the selected release and baseline');
   }
   const json = JSON.stringify(receipt);
   if (request.receiptJson !== json) {

@@ -10,9 +10,10 @@
     "types": ["bun"],
     "paths": {
       "chrona": ["./.chrona/chrona/sdk.d.ts"],
+      "chrona/storage": ["./.chrona/chrona/storage.d.ts"],
       "@chrona/web-ui": ["./.chrona/web-ui/web-ui.d.ts"],
       "@chrona/web-ui/build-page": ["./.chrona/web-ui/build-page.d.ts", "./.chrona/web-ui/build-page.js"]
     }
   },
-  "include": ["build.ts", "index.ts", "src"]
+  "include": ["*.config.ts", "index.ts", "src"]
 }

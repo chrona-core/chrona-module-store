@@ -93,7 +93,7 @@ export default defineChronaPage(function AppStore() {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [details, setDetails] = useState<string>();
-  const [review, setReview] = useState<{ title: string; target: UpdateTarget; retryReceiptId?: string }>();
+  const [review, setReview] = useState<{ title: string; target: UpdateTarget; archive?: Offer; retryReceiptId?: string }>();
   const cancelUpdate = useRef<HTMLButtonElement>(null);
   const confirm = useConfirmation();
   const host = useModuleHost();
@@ -151,12 +151,12 @@ export default defineChronaPage(function AppStore() {
   const publicationTitle = publishing?.update === 'ahead' ? pushTitle : publishTitle;
   const publicationAction = (item: Offer) => item.source === 'local' ? publishTitle
     : item.update === 'ahead' && (item.source === 'github-private' || item.source === 'github-public' || item.source === 'github') ? pushTitle : undefined;
-  const sourceLabels = { github: 'GitHub', official: t('Official', '官方'), 'github-private': t('GitHub · Private', 'GitHub · 私有'),
+  const sourceLabels: Record<string, string> = { github: 'GitHub', official: t('Official', '官方'), 'github-private': t('GitHub · Private', 'GitHub · 私有'),
     'github-public': t('GitHub · Public', 'GitHub · 公开'), 'github-auth': t('GitHub · Access required', 'GitHub · 需授权'),
     remote: t('Custom remote', '自定义远程'), local: t('Local only', '仅本地') };
-  const uninstall = useModuleMutation<{ approvalId: string }>('uninstall');
+  const uninstall = useModuleMutation('uninstall', { onSettled: refreshCatalog });
   const update = useModuleMutation<{ item: Offer }>('update', { onSettled: refreshCatalog });
-  const notes = useModuleQuery<UpdateNotes>('update-notes', review?.target, { enabled: Boolean(review), retry: false });
+  const notes = useModuleQuery<UpdateNotes>('update-notes', review?.target, { enabled: Boolean(review && !review.archive), retry: false });
   const comparison = useModuleMutation<{ files: Comparison[] }>('compare');
   const exported = useModuleMutation<{ path: string }>('export');
   const source = useModuleMutation<Workspace>('workspace');
@@ -190,7 +190,7 @@ export default defineChronaPage(function AppStore() {
 
   const candidates = (batchReview ?? []).flatMap(item => item.update === 'available' && item.status === 'installed' &&
     !item.approvalId && !item.missing.length && item.removableModuleId && item.latestCommit && item.activeHash && item.updateBlocked !== true
-    ? [{ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit, retryReceiptId: item.retryUpdateReceiptId, order: item.updateOrder ?? 0 }] : [])
+    ? [{ name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit, version: item.version, source: item.source, retryReceiptId: item.retryUpdateReceiptId, order: item.updateOrder ?? 0 }] : [])
     .sort((a, b) => a.order - b.order);
   const submitBatchUpdates = async () => {
     setBatchReview(undefined);
@@ -224,16 +224,15 @@ export default defineChronaPage(function AppStore() {
 
   const reviewUpdate = (item: Offer, title: string) => {
     if (item.removableModuleId && item.activeHash && item.latestCommit) {
-      setReview({ title, retryReceiptId: item.retryUpdateReceiptId, target: { name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit } });
+      setReview({ title, archive: item.sha256 ? item : undefined, retryReceiptId: item.retryUpdateReceiptId, target: { name: item.name, moduleId: item.removableModuleId, activeHash: item.activeHash, commit: item.latestCommit } });
     }
   };
 
   const requestUninstall = async (moduleId: string, title: string) => {
     if (!await confirm({
       title: t(`Uninstall ${title}?`, `卸载 ${title}？`),
-      message: t('This opens an approval to delete the app and its data. Chrona backs up the app before deletion.',
-        '此操作会申请删除应用及其数据。Chrona 会在删除前备份应用。'),
-      action: t('Request uninstall', '申请卸载'), danger: true,
+      message: t('The app will stop. Its data will be kept for reinstallation.', '应用将停止运行，数据会保留，重新安装后可继续使用。'),
+      action: t('Uninstall', '卸载'),
     })) return;
     uninstall.mutate({ moduleId });
   };
@@ -383,7 +382,7 @@ export default defineChronaPage(function AppStore() {
     </header> : <PageHeader
       level={1}
       title={t('App Store', '应用商店')}
-      description={t('Browse official Chrona apps, install releases, and keep them up to date.', '浏览 Chrona 官方应用目录，安装发行版本并检查更新。')}
+      description={t('Browse Chrona apps, install releases, and keep them up to date.', '浏览 Chrona 应用目录，安装发行版本并检查更新。')}
       badge={headerBadge}
       actions={<>{installFromGit}{updateAction}</>}
       tabs={categoryFilters}
@@ -407,7 +406,7 @@ export default defineChronaPage(function AppStore() {
     </div>}
 
     {host.props.statusUnavailable === true && <StatusBanner tone="warning" title={t('Could not load app status', '状态读取失败')} />}
-    {catalog.isError && <StatusBanner tone="danger" title={t('The official catalog is unavailable.', '无法读取官方应用目录。')} />}
+    {catalog.isError && <StatusBanner tone="danger" title={t('The app catalog is unavailable.', '无法读取应用目录。')} />}
     {checkingUpdates && <StatusBanner tone="info" title={t('Checking for updates…', '正在检查更新…')} />}
     {checkFailures.length > 0 && <StatusBanner tone="warning" title={t('Some update checks failed.', '部分应用检查更新失败。')}>{checkFailures.join(', ')}</StatusBanner>}
     {batchResult.length > 0 && <StatusBanner tone="info" title={t('Update requests', '更新申请')}>
@@ -425,15 +424,14 @@ export default defineChronaPage(function AppStore() {
       const category = zh ? item.categoryZh ?? item.category : item.category;
       const removableModuleId = item.removableModuleId;
       const snapshot = snapshots?.find(row => row.name === item.name && row.id === item.installed?.id && row.hash === item.installed?.hash);
-      const removalApproval = uninstall.variables?.moduleId === removableModuleId ? uninstall.data?.approvalId : undefined;
-      const approvalId = item.approvalId ?? removalApproval;
-      const publishAction = library ? publicationAction(item) : undefined;
+      const approvalId = item.approvalId;
+      const publishAction = library && !item.sha256 ? publicationAction(item) : undefined;
       const menu: React.ComponentProps<typeof RowActionMenu>['items'] = [];
       if (removableModuleId) {
         if (library) {
           menu.push(
             { label: t('Manage app', '管理应用'), href: `/modules/${encodeURIComponent(removableModuleId)}` },
-            ...(item.name === 'store' ? [] : [{ label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } }]),
+            ...(item.name === 'store' || item.sha256 ? [] : [{ label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } }]),
             { label: t('Export installed version', '导出当前版本'), onClick: () => { setDetails(item.name); exported.mutate(identity(item)); } },
           );
           if (launcher && publishAction) menu.push({ label: publishAction, onClick: () => startPublish(item) });
@@ -488,7 +486,7 @@ export default defineChronaPage(function AppStore() {
         title={title}
         category={library ? [title !== item.name && item.name, category, !launchersByModule.has(item.name) && t('No app page', '无独立页面')].filter(Boolean).join(' · ') : category}
         description={description}
-        badge={<>{library && <Badge variant="neutral">{item.source ? sourceLabels[item.source] : t('Source unchecked', '尚未检查来源')}</Badge>}
+        badge={<>{item.version ? <Badge variant="neutral">{item.version}</Badge> : library && <Badge variant="neutral">{item.source ? sourceLabels[item.source] : t('Source unchecked', '尚未检查来源')}</Badge>}
           {snapshot ? <a href={`/modules/${encodeURIComponent(snapshot.id)}?tab=tools`}>
             <Badge variant={snapshot.problem ? 'warning' : 'neutral'}>{snapshot.label}</Badge>
           </a> : library && item.runtimeStatus === 'paused' && <Badge variant="neutral">{t('Paused', '已暂停')}</Badge>}{badge}</>}
@@ -498,7 +496,7 @@ export default defineChronaPage(function AppStore() {
         approvalId={approvalId}
         t={t}
       />;
-    })}</PageGrid></div> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : library ? t('No installed apps.', '暂无已安装应用。') : t('No official apps.', '暂无官方应用。')}
+    })}</PageGrid></div> : <StatusBanner title={hasFilters ? t('No matching apps.', '没有匹配的应用。') : library ? t('No installed apps.', '暂无已安装应用。') : t('No apps in this catalog.', '应用目录为空。')}
       action={hasFilters ? <Button size="xs" variant="outline" onClick={resetFilters}>{t('Reset filters', '重置筛选')}</Button> : undefined} />)}
 
     {url !== undefined && <Dialog open title={t('Install from Git URL', '从 Git URL 安装')} closeLabel={t('Cancel', '取消')} onClose={() => setUrl(undefined)}>
@@ -558,7 +556,7 @@ export default defineChronaPage(function AppStore() {
       const needsReview = item.update === 'local' || item.update === 'modified' || item.update === 'unknown';
       const compared = comparison.variables?.name === item.name && comparison.variables?.activeHash === item.activeHash && comparison.variables?.commit === item.latestCommit;
       const viewedSource = source.variables?.moduleId === removableModuleId && source.variables?.activeHash === item.activeHash;
-      const currentWorkspace = (viewedSource ? source.data : undefined) ?? item.workspace;
+      const currentWorkspace = item.sha256 ? undefined : (viewedSource ? source.data : undefined) ?? item.workspace;
       const commitLink = item.latestCommit && item.officialUrl?.startsWith('https://github.com/')
         ? `${item.officialUrl.replace(/\.git$/, '')}/commit/${item.latestCommit}` : undefined;
       const detailBadge = item.update && item.update !== 'unchecked' && item.status === 'installed'
@@ -580,6 +578,9 @@ export default defineChronaPage(function AppStore() {
             </div>
           </div>
 
+          {item.sha256 && <SectionPanel title={`${item.source} · ${item.version}`}>
+            <CodeBlock code={`SHA-256 ${item.sha256}`} />
+          </SectionPanel>}
           {otherPages.length > 0 && <SectionPanel title={t('Other app pages', '其他应用页面')}>
             <List>{otherPages.map(page => <li key={page.id}><a href={`/p/${encodeURIComponent(page.module)}/${encodeURIComponent(page.id)}`}>{page.title}</a></li>)}</List>
           </SectionPanel>}
@@ -593,7 +594,7 @@ export default defineChronaPage(function AppStore() {
                 <span className="store-detail-kv-label">{currentWorkspace ? t('Installed source commit', '已安装源码提交') : t('Installed version hash', '已安装版本哈希')}</span>
                 <code className="store-detail-kv-value">{(currentWorkspace?.sourceCommit ?? item.activeHash).slice(0, 12)}</code>
               </div>
-              {item.latestCommit && <div className="store-detail-kv-row">
+              {!item.sha256 && item.latestCommit && <div className="store-detail-kv-row">
                 <span className="store-detail-kv-label">{upstreamCommitLabel}</span>
                 <span className="store-detail-kv-value">
                   {commitLink
@@ -620,13 +621,13 @@ export default defineChronaPage(function AppStore() {
             {item.updateError && <StatusBanner tone="warning" title={item.updateError} />}
             {needsReview && <StatusBanner tone="warning" title={t('The current version stays active while you review or merge changes.', '核对或合并改动期间，当前版本继续运行。')} />}
             <div className="store-detail-actions">
-              {item.latestCommit && <Button size="xs" variant="outline" disabled={comparison.isPending || checkingUpdates} onClick={() => comparison.mutate(updateArgs)}>{t('Compare changes', '查看差异')}</Button>}
-              <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={async () => {
+              {!item.sha256 && item.latestCommit && <Button size="xs" variant="outline" disabled={comparison.isPending || checkingUpdates} onClick={() => comparison.mutate(updateArgs)}>{t('Compare changes', '查看差异')}</Button>}
+              {!item.sha256 && <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={async () => {
                 if (item.name === 'store' && !await confirm({ title: t('Open Store source?', '打开商店源码？'),
                   message: t('Local edits prevent official verification. Back up your work before restoring the official version.', '本地修改会影响官方验证。恢复官方版本前请先备份改动。'),
                   action: t('Open workspace', '打开工作区'), danger: true })) return;
                 source.mutate(identity);
-              }}>{item.name === 'store' ? t('Advanced: Store source', '高级：商店源码') : t('Open Git workspace', '打开 Git 工作区')}</Button>
+              }}>{item.name === 'store' ? t('Advanced: Store source', '高级：商店源码') : t('Open Git workspace', '打开 Git 工作区')}</Button>}
               <Button size="xs" variant="outline" disabled={exported.isPending} onClick={() => exported.mutate(identity)}>{t('Export installed version', '导出当前版本')}</Button>
               <a className="ui-button" data-size="xs" data-variant="ghost" href={`/modules/${encodeURIComponent(removableModuleId ?? '')}`}>
                 {t('Manage app', '管理应用')}
@@ -663,7 +664,7 @@ export default defineChronaPage(function AppStore() {
             {item.submission.state === 'approved' && <Badge variant="success">{t('Approved', '已批准')}</Badge>}
             {item.submission.error && <StatusBanner tone="warning" title={item.submission.error} />}
             {['unknown', 'unconfirmed'].includes(item.submission.state) && <StatusBanner tone="warning" title={status.unconfirmed} />}
-            <CodeBlock code={`${t('Commit', '提交')} ${item.submission.commit}\n${t('Admission', '准入')} ${item.submission.admissionId}\n${t('Request key', '请求键')} ${item.submission.requestKey}${item.submission.receiptId ? `\n${t('Receipt', '回执')} ${item.submission.receiptId}` : ''}`} />
+            <CodeBlock code={`${item.sha256 ? t('Package', '软件包') : t('Commit', '提交')} ${item.submission.commit}\n${t('Admission', '准入')} ${item.submission.admissionId}\n${t('Request key', '请求键')} ${item.submission.requestKey}${item.submission.receiptId ? `\n${t('Receipt', '回执')} ${item.submission.receiptId}` : ''}`} />
           </SectionPanel>}
 
           {item.status === 'unavailable' && item.unavailable && <StatusBanner tone="neutral" title={t(item.unavailableEn ?? item.unavailable, item.unavailable)} />}
@@ -679,7 +680,7 @@ export default defineChronaPage(function AppStore() {
       {batchReview && <Stack>
         <SectionPanel title={t(`Ready to request (${candidates.length})`, `可申请更新（${candidates.length}）`)}>
           <List empty={t('No eligible updates.', '暂无可申请的更新。')}>
-            {candidates.map(item => <div key={item.name}>{item.name} · <code>{item.commit.slice(0, 12)}</code></div>)}
+            {candidates.map(item => <div key={item.name}>{item.name} · <code>{item.version ? `${item.source} · ${item.version}` : item.commit.slice(0, 12)}</code></div>)}
           </List>
         </SectionPanel>
         {batchReview.length > candidates.length && <strong>{t('Skipped', '本轮跳过')}</strong>}
@@ -701,7 +702,10 @@ export default defineChronaPage(function AppStore() {
       message={t('This shared page cannot verify a direct owner action. After the build, review the update in Approvals before it takes effect.', '当前共享页面无法单独核验用户操作。构建通过后，仍需在审批中心批准更新才能生效。')}
       onClose={() => setReview(undefined)} initialFocus={cancelUpdate}>
       {review && <>
-        <SectionPanel title={t('Update notes', '更新说明')}
+        {review.archive ? <SectionPanel title={`${t('Package source', '软件源')} · ${review.archive.source}`}
+          subtitle={`${review.archive.installedVersion} → ${review.archive.version}`}>
+          <CodeBlock code={`SHA-256 ${review.archive.sha256}`} />
+        </SectionPanel> : <SectionPanel title={t('Update notes', '更新说明')}
           subtitle={notes.data ? `${notes.data.from.slice(0, 12)} → ${review.target.commit.slice(0, 12)}` : review.target.commit.slice(0, 12)}>
           {notes.isPending && <StatusBanner title={t('Loading commit messages…', '正在读取提交说明…')} />}
           {notes.isError && <StatusBanner tone="warning" title={t('Could not load commit messages.', '无法读取提交说明。')}
@@ -720,10 +724,10 @@ export default defineChronaPage(function AppStore() {
             })}
           </List>}
           {notes.data?.truncated && <p className="muted">{t('Showing the 20 most recent commits in this update.', '仅显示此次更新中最近的 20 个提交。')}</p>}
-        </SectionPanel>
+        </SectionPanel>}
         <Stack row className="ui-dialog-actions">
           <Button ref={cancelUpdate} variant="outline" onClick={() => setReview(undefined)}>{t('Cancel', '取消')}</Button>
-          <Button variant="primary" disabled={notes.isPending || notes.isFetching || update.isPending} onClick={() => {
+          <Button variant="primary" disabled={!review.archive && (notes.isPending || notes.isFetching) || update.isPending} onClick={() => {
             update.mutate({ ...review.target, retryReceiptId: review.retryReceiptId });
             setReview(undefined);
           }}>{t('Request update', '申请更新')}</Button>

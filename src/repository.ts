@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { commitId, type Comparison, type Release, type Upstream } from './catalog';
 import { releaseToken } from './access';
@@ -56,11 +55,6 @@ export async function inspectRemote(directory: string, url: string, token?: stri
   return { branch, commit };
 }
 
-export async function moduleAtCommit(directory: string, commit: string) {
-  const { output } = await git(directory, ['show', `${commit}:module.json`], { maxBuffer: 256 * 1024 });
-  return JSON.parse(output) as { name?: string; description?: string };
-}
-
 export async function workspaceRemote(directory: string) {
   for (const remote of ['upstream', 'origin']) {
     const url = (await git(directory, ['remote', 'get-url', remote], { allow: 2 })).output.trim();
@@ -89,31 +83,6 @@ export async function bindOrigin(repository: string, url: string, branch: string
 export async function commitFiles(repository: string, commit: string) {
   const { output } = await git(repository, ['ls-tree', '--name-only', '-rz', commit], { maxBuffer: 512 * 1024 });
   return output.split('\0').filter(Boolean);
-}
-
-export async function findOfficialMaterial(directory: string, release: Release, exported: string) {
-  const algorithm = release.commit.length === 64 ? 'sha256' : 'sha1';
-  const url = release.repository;
-  const token = await releaseToken(release);
-  await initBare(directory, release.commit);
-  await git(directory, ['fetch', '--no-tags', '--no-recurse-submodules', url, 'refs/heads/main'], { auth: token ? { url, token } : undefined });
-  const descriptor = await Bun.file(join(exported, 'chrona-material.json')).json() as { source: string[]; artifacts: { path: string }[] };
-  const paths = ['chrona-material.json', ...descriptor.source, ...descriptor.artifacts.map(artifact => artifact.path)];
-  const installed = new Map(await Promise.all(paths.map(async path => {
-    const entry = join(exported, path);
-    const [bytes, metadata] = await Promise.all([readFile(entry), lstat(entry)]);
-    const oid = createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
-    return [path, `${metadata.mode & 0o111 ? '100755' : '100644'} blob ${oid}`] as const;
-  })));
-  const { output } = await git(directory, ['rev-list', '--max-count=32', 'FETCH_HEAD']);
-  for (const commit of output.trim().split('\n')) {
-    const tree = await git(directory, ['ls-tree', '-rz', commit, '--', ...paths]);
-    const entries = tree.output.split('\0').filter(Boolean);
-    if (entries.length === installed.size && entries.every(entry => {
-      const tab = entry.indexOf('\t');
-      return installed.get(entry.slice(tab + 1)) === entry.slice(0, tab);
-    })) return commit;
-  }
 }
 
 export async function fetchUpstream(content: string, repository: string, sourceCommit: string, { url, branch }: Upstream, release: Release, discoveredHead?: string) {

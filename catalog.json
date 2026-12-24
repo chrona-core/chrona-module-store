@@ -13,6 +13,8 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Antigravity CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Antigravity CLI.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "90575df1fb17589f3b9620bb9c040660fce042c1"
     },
     "author": {
@@ -28,6 +30,8 @@
       "categoryZh": "开发工具",
       "icon": "hammer",
       "requires": [],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "5747939ea10a2ab280e5603af4afb4d9b86410bd"
     },
     "chat": {
@@ -42,6 +46,8 @@
       "requires": [
         "web"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "de3d2c2769f9e45dd988f75d7d2633e3a046585a"
     },
     "codex": {
@@ -56,6 +62,8 @@
       "requires": [],
       "requirements": "运行时需要 Chrona 服务用户能使用已登录的 Codex CLI。",
       "requirementsEn": "At runtime, the Chrona service user needs a signed-in Codex CLI.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "1f79ddf0d865d2d61e02241460b7dbe90b4d48f9"
     },
     "device-access": {
@@ -70,6 +78,8 @@
       "requires": [
         "web"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "57d99a9c253d1618e817f67e148aef5c147a7290"
     },
     "direct": {
@@ -84,6 +94,8 @@
       "requires": [],
       "requirements": "需要兼容 OpenAI 的服务地址、API Key 和模型 ID。",
       "requirementsEn": "Requires an OpenAI-compatible endpoint, API key, and model ID.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "e11171c05c9a3ad658b9c6ae7edb4388c1548234"
     },
     "files": {
@@ -103,6 +115,8 @@
       ],
       "requirements": "需要已启用的 Web 应用。",
       "requirementsEn": "Requires an active Web app.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "a31b0eb8afd044d943d648f340248be131ae3688"
     },
     "mcp": {
@@ -115,6 +129,8 @@
       "categoryZh": "开发工具",
       "icon": "plug",
       "requires": [],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "3f45c1303f767c32b4d8001d3fdcd2cdf87b832e"
     },
     "mind": {
@@ -129,6 +145,8 @@
       "requires": [
         "web"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "590f4e48edbaa8371cf1cd4c6686c13de2d69252"
     },
     "notify": {
@@ -136,6 +154,8 @@
       "scenes": ["daily"],
       "notice": "可读取活动与审批，需另配投递渠道。",
       "noticeEn": "Reads activity and approvals. Configure delivery channels separately.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "12a4b1b45ed67802f966efc70cca0e75d650a130",
       "title": "Notifications",
       "titleZh": "通知",
@@ -158,6 +178,8 @@
       "requires": [],
       "requirements": "需要在 Chrona 主机安装 Pi 并完成模型认证。",
       "requirementsEn": "Requires Pi on the Chrona host and model authentication.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "5a907e1bace4206468a79a18a1b216be36afaa37"
     },
     "qq": {
@@ -173,6 +195,8 @@
         "chat",
         "notify"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "6f2aa9e24d26775d78ecfedc9c2a43558acfd53f"
     },
     "remind": {
@@ -191,6 +215,8 @@
         "web",
         "notify"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "5ddcbc3205176e0a54616de0ac225531975db84d"
     },
     "remote": {
@@ -205,6 +231,8 @@
       "requires": [],
       "requirements": "需要可访问的 Chrona Provider daemon 地址和配对凭据。",
       "requirementsEn": "Requires a reachable Chrona Provider daemon and pairing credentials.",
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "0866c7b6b705e601872a2fae85b57fb477ca9b76"
     },
     "store": {
@@ -219,6 +247,8 @@
       "requires": [
         "web"
       ],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "eb8e600caa7e474bfbc015b4bca1cfa086646165"
     },
     "web": {
@@ -231,6 +261,8 @@
       "categoryZh": "核心组件",
       "icon": "globe",
       "requires": [],
+      "unavailable": "此版本缺少 module.config.ts。请使用随包应用或等待商店更新。",
+      "unavailableEn": "This revision lacks module.config.ts. Use a bundled package or wait for a catalog update.",
       "commit": "1d6b215b8f0c7019e87cf0f75381023b31307123"
     }
   }
