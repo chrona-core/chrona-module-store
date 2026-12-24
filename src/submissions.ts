@@ -50,9 +50,9 @@ export async function callStatus(key: string) {
   }
 }
 
-export function requests(release: Release) {
+export function requests(release: Release, { allInstalls = false } = {}) {
   return db.query<Request, [string]>('SELECT * FROM git_submissions WHERE name=? ORDER BY rowid DESC').all(release.name)
-    .filter(row => row.commitId.startsWith('repository:') === !!release.package);
+    .filter(row => allInstalls && row.baseline === null || row.commitId.startsWith('repository:') === !!release.package);
 }
 
 export function requestMigration(key: string) {

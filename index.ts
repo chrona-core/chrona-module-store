@@ -70,7 +70,18 @@ async function savedSubmission(request: Request): Promise<Submission> {
 
 async function installSubmission(release: Release, history: Request[], app?: App): Promise<Submission> {
   const action = release.package ? 'repository-install' : 'git-install';
-  const saved = history.find(row => row.baseline === null && row.url === release.repository && [release.commit, localCommit(release.commit)].includes(row.commitId));
+  let saved: Request | undefined;
+  for (const row of history) {
+    if (row.baseline !== null) continue;
+    if (row.url === release.repository && [release.commit, localCommit(release.commit)].includes(row.commitId)) {
+      saved ??= row;
+      continue;
+    }
+    // An unresolved install belongs to the app even when the catalog pin or source changes.
+    const observed = await observe(row);
+    if (row.callError || observed.receipt?.state === 'approved' || observed.receipt?.state === 'rejected') continue;
+    return { key: row.key, ...observed, stale: observed.stale || !observed.receipt && !observed.call };
+  }
   if (saved) {
     const observed = await savedSubmission(saved);
     if (observed.receipt?.state !== 'approved' || observed.receipt.member.moduleId === app?.id) return observed;
@@ -172,7 +183,7 @@ async function install(pinned: Release, release: Release, update?: UpdateTarget,
 async function submitRelease(pinned: Release, release: Release, update?: UpdateTarget, retryReceiptId?: string) {
   const apps = await listApps();
   const app = apps.find(row => row.name === release.name);
-  const history = requests(pinned);
+  const history = requests(pinned, { allInstalls: true });
   const installation = await installSubmission(pinned, history, app);
   let offer = present(pinned, apps, installation);
   const archive = release.package;
@@ -329,7 +340,7 @@ async function catalogOffer(release: Release, apps: App[]) {
   const app = apps.find(row => row.name === release.name);
   let offer: Offer | undefined;
   try {
-    const history = requests(release);
+    const history = requests(release, { allInstalls: true });
     offer = present(release, apps, release.commit ? await installSubmission(release, history, app) : undefined);
     if (!app?.activeHash || app.status === 'migrating') return offer;
     const pending = await updateSubmission(history, app);
@@ -382,14 +393,17 @@ async function queueSelected(catalog: Release[], items: { name: string; commit: 
   const apps = await listApps();
   if (!items.length || items.length > 20) throw new ModelError('invalid', 'Invalid selection size');
   const selected = new Set(items.map(item => item.name));
-  for (const { name, commit } of items) {
-    const release = catalog.find(item => item.name === name && item.commit === commit && item.scenes && !item.unavailable);
-    if (!release || present(release, apps).missing.some(dep => !selected.has(dep))) {
+  const queued: typeof items = [];
+  for (const item of items) {
+    const release = catalog.find(entry => entry.name === item.name && entry.commit === item.commit && entry.scenes && !entry.unavailable);
+    const offer = release && await catalogOffer(release, apps);
+    if (!offer || offer.missing.some(dep => !selected.has(dep))) {
       throw new ModelError('conflict', 'The selection or its dependencies changed. Refresh the catalog.');
     }
+    if (offer.status === 'available') queued.push(item);
   }
   db.transaction(() => {
-    for (const { name, commit } of items) db.run(`INSERT INTO selected_installs (name, revision, state) VALUES (?, ?, 'queued')
+    for (const { name, commit } of queued) db.run(`INSERT INTO selected_installs (name, revision, state) VALUES (?, ?, 'queued')
       ON CONFLICT(name) DO UPDATE SET revision=excluded.revision, state='queued'
       WHERE selected_installs.revision<>excluded.revision`, [name, commit]);
   })();

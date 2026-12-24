@@ -3,9 +3,10 @@ import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-027] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] queue confirmed revisions, use configured packages exclusively and fetch only changed, uncached Git tips otherwise', async () => {
+test('[STORE-027] [STORE-020] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] queue confirmed revisions, use configured packages exclusively and fetch only changed, uncached Git tips otherwise', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
+  const self = { moduleId: 'store', hash: 'self' };
   const apps = ['broken', 'local', 'tracked'].map(name => ({ name, id: name, activeHash: 'active', status: 'active' }));
   const path = process.env.PATH;
   const resources = process.env.CHRONA_MODULE_RESOURCES;
@@ -48,7 +49,7 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     mock.module('chrona', () => ({
       ModelError: Error, readItems: async () => apps,
       on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; if (name === 'timer') timer = handler; },
-      chrona: { paths: { data: root, content: root, module: root }, self: { moduleId: 'store', hash: 'self' },
+      chrona: { paths: { data: root, content: root, module: root }, self,
         callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
         call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
           if (target === 'timers.set') return {};
@@ -88,7 +89,7 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     await import('../index');
     process.env.CHRONA_MODULE_RESOURCES = root;
     await mkdir(join(root, 'files'));
-    await writeFile(join(root, 'files', 'module.json'), '{}');
+    await writeFile(join(root, 'files', 'module.json'), JSON.stringify({ name: 'files' }));
     await writeFile(join(root, 'notify'), 'invalid package directory');
     const { result } = await tool({ caller: { kind: 'owner' }, id: 'catalog', args: { baseOnly: true } });
     expect(result).toMatchObject({ items: expect.arrayContaining([
@@ -101,8 +102,8 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     apps.push({ name: 'web', id: 'web', activeHash: 'active', status: 'active' });
     const selectFiles = () => tool({ caller: { kind: 'owner' }, id: 'install-selected',
       args: { items: [{ name: 'files', commit: catalog.applications.files.commit }] } });
-    const filesOffer = async () => {
-      const reply = await tool({ caller: { kind: 'owner' }, id: 'catalog', args: { baseOnly: true } });
+    const filesOffer = async (baseOnly = true) => {
+      const reply = await tool({ caller: { kind: 'owner' }, id: 'catalog', args: { baseOnly } });
       return (reply.result as { items: { name: string; queue?: string }[] }).items.find(item => item.name === 'files');
     };
     await selectFiles();
@@ -115,6 +116,26 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     await Bun.write(join(root, 'catalog.json'), JSON.stringify(catalog));
     await selectFiles();
     expect(await filesOffer()).toMatchObject({ queue: 'queued' });
+    outcome = 'unknown';
+    await timer({ id: 'selected-installs' });
+    expect(submitted).toHaveLength(1);
+    const original = { requestKey: submitted[0], admissionId: 'admission', commit: catalog.applications.files.commit };
+    catalog.applications.files.commit = 'e'.repeat(40);
+    await Bun.write(join(root, 'catalog.json'), JSON.stringify(catalog));
+    await selectFiles();
+    expect((await filesOffer())?.queue).toBeUndefined();
+    await timer({ id: 'selected-installs' });
+    expect(submitted).toHaveLength(1);
+    self.hash = 'upgraded';
+    const manual = await tool({ caller: { kind: 'owner' }, id: 'install', args: { name: 'files', commit: catalog.applications.files.commit } });
+    expect(manual.result).toMatchObject({ item: { status: 'unconfirmed', submission: original } });
+    expect(submitted).toHaveLength(1);
+    repository = [{ ...entry, name: 'files', manifest: { ...entry.manifest, name: 'files' } }];
+    expect(await filesOffer(false)).toMatchObject({ status: 'unconfirmed', submission: original });
+    repository = undefined;
+    self.hash = 'self';
+    submitted.length = 0;
+    outcome = 'failed';
     apps.pop();
     delete process.env.CHRONA_MODULE_RESOURCES;
     const check = (name: string) => tool({ caller: { kind: 'owner' }, id: 'check-update', args: { name } });
