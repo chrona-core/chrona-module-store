@@ -1255,10 +1255,26 @@ test('[STORE-005] uninstall from My apps when the release catalog cannot be read
     await startBrowser(instance, web, page);
     await page.goto(`${instance.origin}/apps?tab=store/main`);
     await expect(page.getByText('The app catalog is unavailable.')).toBeVisible();
+    const status = Promise.withResolvers<void>();
+    await page.route(`${instance.origin}/api/web/call`, async route => {
+      const { target, args } = route.request().postDataJSON();
+      if (target === 'store.catalog' && args.library && !args.baseOnly) await status.promise;
+      await route.continue();
+    });
     await page.goto(`${instance.origin}/apps`);
     const files = page.getByRole('region', { name: 'Files', exact: true });
+    await files.getByRole('button', { name: 'Details' }).click();
+    const details = page.getByRole('dialog', { name: 'Files' });
+    await expect(details.getByRole('button', { name: 'Export installed version' })).toBeVisible();
+    await expect(details.getByRole('button', { name: 'Open Git workspace' })).toHaveCount(0);
+    status.resolve();
+    await expect(details).toContainText('Status needs verification');
+    await expect(details.getByRole('button', { name: 'Open Git workspace' })).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(files.getByText('Status needs verification')).toBeVisible();
     await files.getByRole('button', { name: 'More actions for Files' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Uninstall' })).toBeEnabled();
+    await expect(page.getByRole('menuitem', { name: 'Open Git workspace' })).toHaveCount(0);
     await page.getByRole('menuitem', { name: 'Uninstall' }).click();
     const confirmation = page.getByRole('alertdialog', { name: 'Uninstall Files?' });
     await expect(confirmation).toContainText('Its data will be kept');

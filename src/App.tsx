@@ -254,6 +254,7 @@ export default defineChronaPage(function AppStore() {
       return item.activeHash ? { ...item, update: 'unconfirmed' } as const : { ...item, status: 'unconfirmed' } as const;
     });
   }, [catalog.data, library, statuses.data, statuses.isError]);
+  const canOpenWorkspace = (item: Offer) => !item.sha256 && (!library || statuses.data?.items.includes(item));
   const gitResult = gitInstall.data && (allItems.find(item => item.name === gitInstall.data!.item.name) ?? gitInstall.data.item);
 
   const categories = useMemo(() => {
@@ -431,7 +432,7 @@ export default defineChronaPage(function AppStore() {
         if (library) {
           menu.push(
             { label: t('Manage app', '管理应用'), href: `/modules/${encodeURIComponent(removableModuleId)}` },
-            ...(item.name === 'store' || item.sha256 ? [] : [{ label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } }]),
+            ...(item.name === 'store' || !canOpenWorkspace(item) ? [] : [{ label: t('Open Git workspace', '打开 Git 工作区'), onClick: () => { setDetails(item.name); source.mutate(identity(item)); } }]),
             { label: t('Export installed version', '导出当前版本'), onClick: () => { setDetails(item.name); exported.mutate(identity(item)); } },
           );
           if (launcher && publishAction) menu.push({ label: publishAction, onClick: () => startPublish(item) });
@@ -555,8 +556,9 @@ export default defineChronaPage(function AppStore() {
       const updateArgs = { ...identity, commit: item.latestCommit };
       const needsReview = item.update === 'local' || item.update === 'modified' || item.update === 'unknown';
       const compared = comparison.variables?.name === item.name && comparison.variables?.activeHash === item.activeHash && comparison.variables?.commit === item.latestCommit;
-      const viewedSource = source.variables?.moduleId === removableModuleId && source.variables?.activeHash === item.activeHash;
-      const currentWorkspace = item.sha256 ? undefined : (viewedSource ? source.data : undefined) ?? item.workspace;
+      const showWorkspace = canOpenWorkspace(item);
+      const viewedSource = showWorkspace && source.variables?.moduleId === removableModuleId && source.variables?.activeHash === item.activeHash;
+      const currentWorkspace = showWorkspace ? (viewedSource ? source.data : undefined) ?? item.workspace : undefined;
       const commitLink = item.latestCommit && item.officialUrl?.startsWith('https://github.com/')
         ? `${item.officialUrl.replace(/\.git$/, '')}/commit/${item.latestCommit}` : undefined;
       const detailBadge = item.update && item.update !== 'unchecked' && item.status === 'installed'
@@ -622,7 +624,7 @@ export default defineChronaPage(function AppStore() {
             {needsReview && <StatusBanner tone="warning" title={t('The current version stays active while you review or merge changes.', '核对或合并改动期间，当前版本继续运行。')} />}
             <div className="store-detail-actions">
               {!item.sha256 && item.latestCommit && <Button size="xs" variant="outline" disabled={comparison.isPending || checkingUpdates} onClick={() => comparison.mutate(updateArgs)}>{t('Compare changes', '查看差异')}</Button>}
-              {!item.sha256 && <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={async () => {
+              {showWorkspace && <Button size="xs" variant="outline" disabled={source.isPending || checkingUpdates} onClick={async () => {
                 if (item.name === 'store' && !await confirm({ title: t('Open Store source?', '打开商店源码？'),
                   message: t('Local edits prevent official verification. Back up your work before restoring the official version.', '本地修改会影响官方验证。恢复官方版本前请先备份改动。'),
                   action: t('Open workspace', '打开工作区'), danger: true })) return;
