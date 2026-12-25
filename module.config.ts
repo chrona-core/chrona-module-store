@@ -21,6 +21,7 @@ export default defineModule({
     "web.pages": { version: "^1.0.0" },
     "kernel.update": { version: "^1.0.0" },
     "kernel.modules": { version: "^1.0.0" },
+    "author.workspace": { version: "^1.0.0", optional: true, feature: "Build Git releases", uses: ["author.build"] },
   },
 
   runtime: { keepAlive: true },

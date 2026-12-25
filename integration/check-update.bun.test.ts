@@ -50,6 +50,12 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     mock.module('chrona/storage', () => ({ storage: { resource: (_name: string, kind: string) => kind === 'sqlite' ? () => new Database(':memory:') : root } }));
     mock.module('chrona', () => ({
       ModelError: Error, readItems: async () => apps,
+      applicationCall: async (target: string, args: { repository: string; commit: string }) => {
+        expect(target).toBe('author.build');
+        expect(args.repository).toBe(join(root, 'tracked'));
+        expect(args.commit).toBe(run('-C', 'remote', 'rev-parse', 'HEAD'));
+        return { digest: 'b'.repeat(64), manifest: { name: 'tracked' } };
+      },
       on: (name: string, handler: typeof tool) => { if (name === 'tool') tool = handler; if (name === 'timer') timer = handler; },
       chrona: { paths: { data: root, content: root, module: root }, self,
         callStatus: async ({ key }: { key: string }) => submitted.includes(key) ? { status: outcome } : undefined,
@@ -66,6 +72,7 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
             return fixed;
           }
           if (target === 'modules.submit') {
+            if (admission.name === 'tracked') expect(args).toMatchObject({ item: { runtime: { digest: 'b'.repeat(64) } } });
             retryId = (args as unknown as { item: { retryReceiptId?: string } }).item.retryReceiptId;
             submitted.push(options!.key);
             throw new Error('lost response');

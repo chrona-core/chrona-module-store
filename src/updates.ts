@@ -154,10 +154,14 @@ function checkSource(release: Release, workspace?: Workspace, source?: Offer['so
 }
 
 async function checkCompatibility(result: Check, app: ActiveApp, manifest?: Record<string, unknown>) {
-  const { candidate, blockers, warnings, dependencyConflict } = await chrona.call('modules.compatibility',
+  const { candidate, blockers, warnings, dependencyConflict, requiresBuild } = await chrona.call('modules.compatibility',
     manifest ? { manifest } : { git: { moduleId: app.id, commit: result.latestCommit! } });
   const selected = manifest ?? candidate;
   if (selected?.name !== app.name) throw new Error('Candidate manifest name differs from installed application');
+  if (requiresBuild) {
+    result.updateError = warnings.join(' ');
+    return;
+  }
   if (!blockers.length || dependencyConflict) {
     const { provides, requires } = selected as NonNullable<Offer['candidateContracts']>;
     result.candidateContracts = { name: app.name, provides, requires };

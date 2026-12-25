@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { cp, lstat, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chrona, ModelError, on, readItems, type CallState } from 'chrona';
+import { applicationCall, chrona, ModelError, on, readItems, type CallState } from 'chrona';
 import { commitId, readCatalog, repositoryRelease, type HistoryMigration, type Offer, type Release, type Workspace } from './src/catalog';
 import { ensureUpstream, fetchInstall, inspectRemote, workspaceRemote, workspaceState } from './src/repository';
 import { customRelease, customReleases, githubAccess, githubVisibility, previewGitHub, previewPublication, previewPush, publish, publishedRemote, push, saveCustomRelease } from './src/github';
@@ -247,6 +247,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
   }
   const stage = join(storeWorkspace, stageName(key));
   const dir = contentPath(stage);
+  const output = stage + '-runtime';
   let settled = false;
   let submittedToChrona = false;
   try {
@@ -264,10 +265,21 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
       }
       if (local) release = { ...release, commit: localCommit(release.commit) };
     }
-    if (!update && !request) {
-      const local = archive?.manifest ?? (release.commit.startsWith('material:') ? JSON.parse(await readFile(join(stage, 'module.json'), 'utf8')) : undefined);
-      const { candidate, blockers } = await chrona.call('modules.compatibility', local ? { manifest: local } : { git: { dir, commit: release.commit } });
-      if ((local ?? candidate)?.name !== release.name) throw new ModelError('invalid', 'Candidate manifest name mismatch');
+    const material = request ? materialRequest(request) : release.commit.startsWith('material:');
+    let runtime: { dir: string; digest: string } | undefined;
+    let manifest = archive?.manifest;
+    if (!archive && !material) {
+      if (existsSync(output)) await rm(output, { recursive: true, force: true });
+      const built = await applicationCall<{ digest: string; manifest: Record<string, unknown> }>('author.build', {
+        repository: migrationWorkspace ?? stage, commit: release.commit, output, web: update?.prepare?.web,
+      }, { timeoutMs: 120_000 });
+      runtime = { dir: contentPath(output), digest: built.digest };
+      manifest = built.manifest;
+    }
+    if (!update?.prepare) {
+      manifest ??= JSON.parse(await readFile(join(stage, 'module.json'), 'utf8'));
+      if (manifest?.name !== release.name) throw new ModelError('invalid', 'Candidate manifest name mismatch');
+      const { blockers } = await chrona.call('modules.compatibility', { manifest });
       if (blockers.length) throw new ModelError('conflict', blockers.join(' ').slice(0, 500));
     }
     const target = { name: release.name, moduleId: app?.id ?? null, expectedActiveHash: update?.activeHash ?? null };
@@ -288,7 +300,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     const receipt = rememberReceipt(request, await chrona.call('modules.submit', {
       admissionId: request.admissionId,
       item: archive ? { ...item, repository: { source: archive.source, sha256: archive.sha256 } }
-        : bundled ? item : { ...item, commit: release.commit, ...(retryReceiptId ? { retryReceiptId } : {}) },
+        : bundled ? item : { ...item, commit: release.commit, runtime, ...(retryReceiptId ? { retryReceiptId } : {}) },
     }, { key }));
     settled = true;
     const submitted = { key, request, receipt };
@@ -300,6 +312,7 @@ async function submitRelease(pinned: Release, release: Release, update?: UpdateT
     return update && app ? presentUpdate(offer, submitted, app) : present(release, apps, submitted);
   } finally {
     // A timed-out submission may still be importing from Store's content.
+    if (!archive && (!submittedToChrona || settled)) await rm(output, { recursive: true, force: true });
     if (!archive && !update && (!request || settled)) {
       await rm(stage, { recursive: true, force: true }).catch(error => {
         console.error(JSON.stringify({ component: "store", event: "staging_cleanup_failed", app: release.name, error: String(error) }));
