@@ -247,13 +247,13 @@ export default defineChronaPage(function AppStore() {
   const allItems = useMemo(() => {
     const byName = new Map(statuses.data?.items.map(item => [item.name, item]));
     return (catalog.data?.items ?? []).map(item => {
-      const details = byName.get(item.name);
+      const details = library && statuses.isError ? undefined : byName.get(item.name);
       if (details && details.installed?.id === item.installed?.id && details.installed?.hash === item.installed?.hash && details.activeHash === item.activeHash && details.removableModuleId === item.removableModuleId &&
-        details.runtimeStatus === item.runtimeStatus && details.commit === item.commit) return details;
+        details.runtimeStatus === item.runtimeStatus && (library && !item.commit || details.commit === item.commit)) return details;
       if (!statuses.isError) return item;
       return item.activeHash ? { ...item, update: 'unconfirmed' } as const : { ...item, status: 'unconfirmed' } as const;
     });
-  }, [catalog.data, statuses.data, statuses.isError]);
+  }, [catalog.data, library, statuses.data, statuses.isError]);
   const gitResult = gitInstall.data && (allItems.find(item => item.name === gitInstall.data!.item.name) ?? gitInstall.data.item);
 
   const categories = useMemo(() => {

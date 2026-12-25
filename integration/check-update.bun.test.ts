@@ -3,7 +3,7 @@ import { expect, mock, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-test('[STORE-027] [STORE-020] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] queue confirmed revisions, use configured packages exclusively and fetch only changed, uncached Git tips otherwise', async () => {
+test('[STORE-005] [STORE-027] [STORE-020] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [STORE-024] [STORE-026] queue confirmed revisions, use configured packages exclusively and fetch only changed, uncached Git tips otherwise', async () => {
   const root = await mkdtemp(join(import.meta.dir, '.check-'));
   const git = Bun.which('git')!;
   const self = { moduleId: 'store', hash: 'self' };
@@ -11,6 +11,8 @@ test('[STORE-027] [STORE-020] [STORE-029] [STORE-017] [STORE-028] [STORE-015] [S
   const path = process.env.PATH;
   const resources = process.env.CHRONA_MODULE_RESOURCES;
   let blockers: string[] = [];
+  let catalogReads = 0;
+  const removals: unknown[] = [];
   let candidateGit: unknown;
   const entry = { name: 'sample', version: '1.2.0', source: 'lab', sha256: 'a'.repeat(64),
     manifest: { name: 'sample', description: 'Sample archive', requires: { 'kernel.lifecycle': '^1', 'local.api': '^1' } } };
@@ -54,6 +56,7 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
         call: async (target: string, args: { moduleId: string; hash: string }, options?: { key: string }) => {
           if (target === 'timers.set') return {};
           if (target === 'modules.receipt') return fixed;
+          if (target === 'modules.remove') { removals.push({ args, options }); return { status: 'done' }; }
           if (target === 'modules.list') return { items: [] };
           if (target === 'modules.submit' && repository) {
             const { item } = args as unknown as { item: typeof archives[number] };
@@ -68,7 +71,10 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
             throw new Error('lost response');
           }
           if (target === 'modules.compatibility') {
-            if ('repository' in args) return { blockers: [], warnings: [], ...(repository && { repository }) };
+            if ('repository' in args) {
+              catalogReads++;
+              return { blockers: [], warnings: [], ...(repository && { repository }) };
+            }
             if (repository) {
               expect(args).toEqual({ manifest: entry.manifest });
               return { blockers, warnings: [] };
@@ -195,6 +201,16 @@ exec '${git}' "$@"\n`, { mode: 0o755 });
     expect(await cachedUpdate(customRelease(apps[0]!), apps[0]!)).toEqual(broken.result);
 
     const invoke = async (id: string, args = {}) => (await tool({ caller: { kind: 'owner' }, id, args })).result;
+    const reads = catalogReads;
+    const args = { moduleId: 'local' };
+    expect(await invoke('catalog', { library: true, baseOnly: true })).toMatchObject({
+      items: expect.arrayContaining([expect.objectContaining({ name: 'local', removableModuleId: 'local' })]),
+    });
+    await expect(invoke('uninstall', args)).rejects.toThrow();
+    const uninstall = { caller: { kind: 'owner' }, id: 'uninstall', args, call: { id: 'remove-local' } };
+    expect(await tool(uninstall)).toEqual({ result: args });
+    expect(removals).toEqual([{ args: { ...args, reason: expect.any(String) }, options: { key: 'store:uninstall:remove-local' } }]);
+    expect(catalogReads).toBe(reads);
     const { saveCustomRelease } = await import('../src/github');
     saveCustomRelease(customRelease(apps[2]!));
     const gitCalls = await calls();

@@ -601,6 +601,11 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     const storeTab = page.getByRole('tab', { name: storeMeta.title, exact: true });
     const myAppsTab = page.getByRole('tab', { name: 'My apps', exact: true });
     const goToStore = () => page.goto(storeTabUrl);
+    const approveBeforeNavigation = async () => {
+      const decision = page.waitForResponse(response => /\/api\/web\/approvals\/[^/]+\/resolve$/.test(response.url()));
+      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      expect(await (await decision).json()).toMatchObject({ status: 'approved' });
+    };
     await page.goto(appsUrl);
     await expect(myAppsTab).toHaveAttribute('aria-selected', 'true');
     await expect(storeCard).toHaveCount(0);
@@ -645,7 +650,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
       const row = card(title);
       await row.getByRole('button', { name: `Install ${title}` }).click();
       await row.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
-      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await approveBeforeNavigation();
       await goToStore();
       await expect(row.getByText('Installed', { exact: true })).toBeVisible({ timeout: 15_000 });
       const provider = providers.find(item => item.name === title.toLowerCase())!;
@@ -671,7 +676,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     await gitDialog.getByRole('button', { name: 'Request installation' }).click();
     expect(['checking', 'pending_approval']).toContain((await (await customInstall).json()).item?.status);
     await gitDialog.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await approveBeforeNavigation();
     await page.goto(appsUrl);
     const library = page.getByRole('tabpanel', { name: 'My apps' });
     const localCard = library.getByRole('region', { name: 'local-app' });
@@ -690,7 +695,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     await expect(customReview.getByText('Update custom application')).toBeVisible();
     await customReview.getByRole('button', { name: 'Request update' }).click();
     await customCard.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await approveBeforeNavigation();
     await page.goto(appsUrl);
     await expect(customCard.getByText('Up to date')).toBeVisible();
     const auth = await page.request.post(`${instance.origin}/api/web/secrets/store_github`, { data: { value: { pat: githubToken } } });
@@ -743,9 +748,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     }
     await page.getByRole('button', { name: 'Details', exact: true }).click();
     await expect(page.getByText(/内核权限：/)).toBeVisible();
-    const decision = page.waitForResponse(response => /\/api\/web\/approvals\/[^/]+\/resolve$/.test(response.url()));
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
-    expect(await (await decision).json()).toMatchObject({ status: 'approved' });
+    await approveBeforeNavigation();
     await goToStore();
     await expect(card('Files').getByText('Installed', { exact: true })).toBeVisible();
     await expect.poll(async () => (await page.request.get(`${instance.origin}/api/web/pages/files/main`)).status()).toBe(200);
@@ -910,7 +913,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
     await updateFiles.click();
     await filesReview.getByRole('button', { name: 'Request update' }).click();
     await filesRow.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
-    await page.getByRole('button', { name: 'Approve', exact: true }).click();
+    await approveBeforeNavigation();
     await goToStore();
     await expect(filesRow.getByText('Up to date', { exact: true })).toBeVisible();
     const filesPageUrl = `${instance.origin}/api/web/pages/files/main`;
@@ -1109,7 +1112,7 @@ exec "${gitPath}" -c "url.file://${storeSource}.insteadOf=https://github.com/chr
       await expect(gitDialog.getByText(publishedCommit, { exact: false })).toBeVisible();
       await gitDialog.getByRole('button', { name: 'Request installation' }).click();
       await gitDialog.getByRole('link', { name: 'Review approval' }).click({ timeout: 25_000 });
-      await page.getByRole('button', { name: 'Approve', exact: true }).click();
+      await approveBeforeNavigation();
       await page.goto(`${second.origin}/apps`);
       const secondLibrary = page.getByRole('tabpanel', { name: 'My apps' });
       const secondLocal = secondLibrary.getByRole('region', { name: 'local-app' });
@@ -1238,6 +1241,34 @@ test('[WEB-071] [WEB-064] [STORE-010] [STORE-012] [STORE-022] [STORE-015] render
   } finally {
     await instance.dispose();
   }
+});
+
+test('[STORE-005] uninstall from My apps when the release catalog cannot be read', async ({ page }, info) => {
+  const instance = await createInitialInstallationInstance('chrona-store-uninstall-', 1);
+  try {
+    await instance.prepareReleases({ store: storeRoot, files: resolve(workspace, 'release/files') });
+    await setCatalog(join(instance.root, 'external/store'), { schema: 1, applications: null });
+    await initialize(instance);
+    const web = await install(instance, 'web');
+    await install(instance, 'store');
+    const moduleId = await install(instance, 'files');
+    await startBrowser(instance, web, page);
+    await page.goto(`${instance.origin}/apps?tab=store/main`);
+    await expect(page.getByText('The app catalog is unavailable.')).toBeVisible();
+    await page.goto(`${instance.origin}/apps`);
+    const files = page.getByRole('region', { name: 'Files', exact: true });
+    await expect(files.getByText('Status needs verification')).toBeVisible();
+    await files.getByRole('button', { name: 'More actions for Files' }).click();
+    await page.getByRole('menuitem', { name: 'Uninstall' }).click();
+    const confirmation = page.getByRole('alertdialog', { name: 'Uninstall Files?' });
+    await expect(confirmation).toContainText('Its data will be kept');
+    await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.screenshot({ path: info.outputPath('offline-uninstall.png'), animations: 'disabled' });
+    const reply = page.waitForResponse(response => response.url().endsWith('/api/web/call') && response.request().postDataJSON().target === 'store.uninstall');
+    await confirmation.getByRole('button', { name: 'Uninstall', exact: true }).click();
+    expect(await (await reply).json()).toEqual({ moduleId });
+    await expect(files).toHaveCount(0);
+  } finally { await instance.dispose(); }
 });
 
 test('[STORE-029] review a named package in the registered Store without Git history', async ({ page }, info) => {

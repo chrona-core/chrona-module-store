@@ -477,6 +477,25 @@ on('tool', async event => {
     }
     throw new ModelError('invalid', 'Select an exact kernel release');
   }
+  if (event.id === 'uninstall') {
+    const { moduleId } = event.args;
+    const installed = (await listApps()).find(app => app.id === moduleId);
+    if (!installed?.activeHash) {
+      throw new ModelError('not_found', 'Installed application not found. Refresh the catalog.');
+    }
+    if (!event.call?.id) throw new ModelError('invalid', 'Uninstall requires a tracked request');
+    const removal = await chrona.call('modules.remove', { moduleId: installed.id, reason: 'Uninstall requested through App Store' },
+      { key: `store:uninstall:${event.call.id}` });
+    if (removal.status !== 'done') {
+      throw new ModelError(removal.status === 'failed' ? 'conflict' : 'unknown',
+        'error' in removal && removal.error ? removal.error.message : 'Refresh the catalog to check the uninstall result.');
+    }
+    return { result: { moduleId: installed.id } };
+  }
+  if (event.id === 'catalog' && event.args.library === true && event.args.baseOnly === true) {
+    const apps = await listApps();
+    return { result: { items: apps.filter(app => app.activeHash).map(app => present(customRelease(app), apps)) } };
+  }
   const { catalog, configured } = await releases().catch(error => {
     console.error(JSON.stringify({ component: 'store', event: 'catalog_read_failed', error: String(error) }));
     throw new ModelError('unavailable', 'Cannot read the application catalog');
@@ -517,21 +536,6 @@ on('tool', async event => {
       saveCustomRelease(release);
       return { result: { item: await install(release, release) } };
     } finally { inFlight.delete(release.name); }
-  }
-  if (event.id === 'uninstall') {
-    const { moduleId } = event.args;
-    const installed = (await listApps()).find(app => app.id === moduleId);
-    if (!installed?.activeHash) {
-      throw new ModelError('not_found', 'Installed application not found. Refresh the catalog.');
-    }
-    if (!event.call?.id) throw new ModelError('invalid', 'Uninstall requires a tracked request');
-    const removal = await chrona.call('modules.remove', { moduleId: installed.id, reason: 'Uninstall requested through App Store' },
-      { key: `store:uninstall:${event.call.id}` });
-    if (removal.status !== 'done') {
-      throw new ModelError(removal.status === 'failed' ? 'conflict' : 'unknown',
-        'error' in removal && removal.error ? removal.error.message : 'Refresh the catalog to check the uninstall result.');
-    }
-    return { result: { moduleId: installed.id } };
   }
   const installedApp = (await listApps()).find(item => item.name === event.args.name);
   const official = catalog.find(item => item.name === event.args.name);
