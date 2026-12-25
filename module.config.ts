@@ -1,608 +1,225 @@
-export const moduleConfig = {
-  "manifestVersion": 1,
-  "version": "0.1.0",
-  "requires": {
-    "kernel.lifecycle": "^1.1.0",
-    "web.pages": "^1.0.0",
-    "kernel.update": "^1.0.0",
-    "kernel.modules": "^1.0.0"
+import { defineModule } from "chrona";
+import { z } from "zod";
+
+const metadata = {
+  schema: 1,
+  title: "App Store",
+  titleZh: "应用商店",
+  description: "浏览 Chrona 官方应用目录并申请安装。",
+  descriptionEn: "Browse the official Chrona catalog and request installations.",
+  category: "Core",
+  categoryZh: "核心组件",
+  icon: "store"
+} as const;
+
+export default defineModule({
+  name: "store",
+  version: "0.1.0",
+  description: "Browse the official Chrona application catalog and request installation.",
+
+  dependencies: {
+    "web.pages": { version: "^1.0.0" },
+    "kernel.update": { version: "^1.0.0" },
+    "kernel.modules": { version: "^1.0.0" },
   },
-  "name": "store",
-  "description": "Browse the official Chrona application catalog and request installation.",
-  "entry": "index.ts",
-  "register": true,
-  "registrationKeys": {
-    "web.page-set": [
-      "main",
-      "library"
-    ]
+
+  runtime: { keepAlive: true },
+
+  permissions: {
+    admin: true,
+    uses: [
+      "timers.set",
+      "modules.compatibility",
+      "settings.kernel-update",
+      "modules.list",
+      "modules.submit",
+      "modules.receipt",
+      "modules.enable",
+      "modules.remove",
+      "modules.admit",
+      "modules.source",
+      "secrets.get",
+    ],
   },
-  "keepAlive": true,
-  "content": true,
-  "admin": true,
-  "uses": [
-    "timers.set",
-    "modules.compatibility",
-    "web.page-set",
-    "settings.kernel-update",
-    "modules.list",
-    "modules.submit",
-    "modules.receipt",
-    "modules.enable",
-    "modules.remove",
-    "modules.admit",
-    "modules.source",
-    "secrets.get"
-  ],
-  "secrets": [
-    {
-      "name": "store_github_read",
-      "label": "GitHub private repository access",
-      "fields": [
-        {
-          "name": "pat",
-          "label": "Read-only GitHub token"
-        }
-      ]
-    },
-    {
-      "name": "store_github",
-      "label": "GitHub install and publish access",
-      "fields": [
-        {
-          "name": "pat",
-          "label": "GitHub token"
-        }
-      ]
-    }
-  ],
-  "data": {
-    "schema": 1
+
+  data: { schema: 1, storage: { submissions: { kind: "sqlite" }, workspace: { kind: "tree", area: "content" } } },
+
+  secrets: {
+    store_github_read: { title: "GitHub private repository access", fields: { pat: { label: "Read-only GitHub token" } } },
+    store_github: { title: "GitHub install and publish access", fields: { pat: { label: "GitHub token" } } },
   },
-  "tools": [
-    {
-      "name": "kernel-update",
-      "description": "Review and confirm the checked Chrona kernel build",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "status",
-              "check",
-              "download",
-              "apply",
-              "cancel"
-            ]
-          },
-          "digest": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "action"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+
+  tools: {
+    "kernel-update": {
+      agent: "never",
+      description: "Review and confirm the checked Chrona kernel build",
+      input: z.strictObject({ action: z.enum(["status", "check", "download", "apply", "cancel"]), digest: z.string().optional() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "settings",
-      "description": "Configure GitHub credentials",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "read",
-              "save"
-            ]
-          },
-          "input": {
-            "type": "object",
-            "properties": {}
-          }
-        }
-      },
-      "output": {
-        "type": "object"
-      }
+    settings: {
+      agent: "never",
+      description: "Configure GitHub credentials",
+      input: z.strictObject({ action: z.enum(["read", "save"]).optional(), input: z.strictObject({}).optional() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "preview-github",
-      "description": "Inspect the exact default GitHub commit and module",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "readOnly": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    "preview-github": {
+      agent: "never",
+      description: "Inspect the exact default GitHub commit and module",
+      readOnly: true,
+      input: z.strictObject({ url: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "install-github",
-      "description": "Submit the confirmed GitHub commit for installation",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "url": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "url",
-          "commit"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    "install-github": {
+      agent: "never",
+      description: "Submit the confirmed GitHub commit for installation",
+      input: z.strictObject({ url: z.string(), commit: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "preview-publish",
-      "description": "Preview the approved local source commit and files",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "readOnly": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "moduleId",
-          "activeHash"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    "preview-publish": {
+      agent: "never",
+      description: "Preview the approved local source commit and files",
+      readOnly: true,
+      input: z.strictObject({ name: z.string(), moduleId: z.string(), activeHash: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "publish",
-      "description": "Push the approved commit to a new or configured GitHub repository",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "repositoryName": {
-            "type": "string"
-          },
-          "private": {
-            "type": "boolean"
-          },
-          "url": {
-            "type": "string"
-          },
-          "branch": {
-            "type": "string"
-          },
-          "before": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "moduleId",
-          "activeHash",
-          "commit"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    publish: {
+      agent: "never",
+      description: "Push the approved commit to a new or configured GitHub repository",
+      input: z.strictObject({
+        name: z.string(),
+        moduleId: z.string(),
+        activeHash: z.string(),
+        commit: z.string(),
+        repositoryName: z.string().optional(),
+        private: z.boolean().optional(),
+        url: z.string().optional(),
+        branch: z.string().optional(),
+        before: z.string().optional(),
+      }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "catalog",
-      "description": "Read the official catalog or installed applications. Set baseOnly to skip submission and update status lookups.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "readOnly": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "library": {
-            "type": "boolean"
-          },
-          "official": {
-            "type": "boolean"
-          },
-          "baseOnly": {
-            "type": "boolean"
-          }
-        }
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          }
-        },
-        "required": [
-          "items"
-        ]
-      }
+    catalog: {
+      agent: "never",
+      description: "Read the official catalog or installed applications. Set baseOnly to skip submission and update status lookups.",
+      readOnly: true,
+      input: z.strictObject({
+        library: z.boolean().optional(),
+        official: z.boolean().optional(),
+        baseOnly: z.boolean().optional(),
+      }),
+      output: z.looseObject({ items: z.array(z.looseObject({})) }),
     },
-    {
-      "name": "install-selected",
-      "description": "Queue confirmed optional apps for background installation",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "idempotent": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "commit": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "commit"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "items"
-        ]
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "accepted": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "accepted"
-        ]
-      }
+    "install-selected": {
+      agent: "never",
+      description: "Queue confirmed optional apps for background installation",
+      idempotent: true,
+      input: z.strictObject({ items: z.array(z.strictObject({ name: z.string(), commit: z.string() })) }),
+      output: z.looseObject({ accepted: z.boolean() }),
     },
-    {
-      "name": "install",
-      "description": "Submit a selected official repository commit for Chrona's installation checks and approval.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "idempotent": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "retryReceiptId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "commit"
-        ]
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "item": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "item"
-        ]
-      }
+    install: {
+      agent: "never",
+      description: "Submit a selected official repository commit for Chrona's installation checks and approval.",
+      idempotent: true,
+      input: z.strictObject({ name: z.string(), commit: z.string(), retryReceiptId: z.string().optional() }),
+      output: z.looseObject({ item: z.looseObject({}) }),
     },
-    {
-      "name": "uninstall",
-      "description": "Uninstall an application and keep its data.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "moduleId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "moduleId"
-        ]
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "moduleId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "moduleId"
-        ]
-      }
+    uninstall: {
+      agent: "never",
+      description: "Uninstall an application and keep its data.",
+      input: z.strictObject({ moduleId: z.string() }),
+      output: z.looseObject({ moduleId: z.string() }),
     },
-    {
-      "name": "check-update",
-      "description": "Fetch the official Git branch and inspect the installed commit and workspace for one app.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    "check-update": {
+      agent: "never",
+      description: "Fetch the official Git branch and inspect the installed commit and workspace for one app.",
+      input: z.strictObject({ name: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "update",
-      "description": "Submit an official update against a verified installed baseline.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          },
-          "prepare": {
-            "type": "object",
-            "description": "Approve material without activation. For pages set web to the approved target Web hash.",
-            "properties": { "web": { "type": "string" } },
-            "additionalProperties": false
-          },
-          "retryReceiptId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "commit",
-          "moduleId",
-          "activeHash"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    update: {
+      agent: "never",
+      description: "Submit an official update against a verified installed baseline.",
+      input: z.strictObject({
+        name: z.string(),
+        commit: z.string(),
+        moduleId: z.string(),
+        activeHash: z.string(),
+        prepare: z.strictObject({ web: z.string().optional() }).describe("Approve material without activation. For pages set web to the approved target Web hash.").optional(),
+        retryReceiptId: z.string().optional(),
+      }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "update-notes",
-      "description": "Read the Git commit messages between the installed version and the checked official update.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "idempotent": true,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "commit",
-          "moduleId",
-          "activeHash"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    "update-notes": {
+      agent: "never",
+      description: "Read the Git commit messages between the installed version and the checked official update.",
+      idempotent: true,
+      input: z.strictObject({ name: z.string(), commit: z.string(), moduleId: z.string(), activeHash: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "compare",
-      "description": "Compare the installed source commit with the checked official commit in the app Git workspace.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "commit": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "commit",
-          "moduleId",
-          "activeHash"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    compare: {
+      agent: "never",
+      description: "Compare the installed source commit with the checked official commit in the app Git workspace.",
+      input: z.strictObject({ name: z.string(), commit: z.string(), moduleId: z.string(), activeHash: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "workspace",
-      "description": "Open an installed application's canonical Git workspace at the selected active version.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "moduleId",
-          "activeHash"
-        ]
-      },
-      "output": {
-        "type": "object"
-      }
+    workspace: {
+      agent: "never",
+      description: "Open an installed application's canonical Git workspace at the selected active version.",
+      input: z.strictObject({ name: z.string(), moduleId: z.string(), activeHash: z.string() }),
+      output: z.looseObject({}),
     },
-    {
-      "name": "export",
-      "description": "Export the exact installed material into a new private host directory.",
-      "visibility": [
-        "owner"
-      ],
-      "agentCallable": false,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "moduleId": {
-            "type": "string"
-          },
-          "activeHash": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "moduleId",
-          "activeHash"
-        ]
+    export: {
+      agent: "never",
+      description: "Export the exact installed material into a new private host directory.",
+      input: z.strictObject({ name: z.string(), moduleId: z.string(), activeHash: z.string() }),
+      output: z.looseObject({}),
+    },
+  },
+
+  page: {
+    entry: "src/App.tsx",
+    styles: ["src/store.css"],
+    title: metadata.title,
+    localizations: { "zh-CN": { title: metadata.titleZh, description: metadata.description } },
+    layout: "document",
+    tools: [
+      "install-selected",
+      "kernel-update",
+      "catalog",
+      "install",
+      "uninstall",
+      "check-update",
+      "update",
+      "update-notes",
+      "compare",
+      "export",
+      "workspace",
+      "preview-github",
+      "install-github",
+      "preview-publish",
+      "publish",
+    ],
+    registrations: {
+      main: {
+        description: metadata.descriptionEn,
+        icon: metadata.icon,
+        match: { slot: "apps.tab" },
+        props: { showAppStatus: true },
       },
-      "output": {
-        "type": "object"
-      }
-    }
-  ],
-  "metadata": {
-    "schema": 1,
-    "title": "App Store",
-    "titleZh": "应用商店",
-    "description": "浏览 Chrona 官方应用目录并申请安装。",
-    "descriptionEn": "Browse the official Chrona catalog and request installations.",
-    "category": "Core",
-    "categoryZh": "核心组件",
-    "icon": "store"
-  }
-};
+      library: {
+        title: "My apps",
+        localizations: { "zh-CN": { title: "我的应用" } },
+        match: { slot: "apps.home" },
+        props: { library: true, showAppStatus: true },
+      },
+    },
+  },
+
+  build: {
+    assets: [
+      "LICENSE",
+      "catalog.json",
+    ],
+  },
+
+  metadata,
+});

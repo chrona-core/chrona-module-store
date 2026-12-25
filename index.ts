@@ -443,25 +443,7 @@ on('timer', async event => {
   return { result: { waiting } };
 });
 
-const storeTools = ['install-selected', 'kernel-update', 'catalog', 'install', 'uninstall', 'check-update', 'update', 'update-notes', 'compare', 'export', 'workspace',
-  'preview-github', 'install-github', 'preview-publish', 'publish'];
 
-on('register', async () => {
-  const web = chrona.dependencies.web;
-  if (!web) throw new Error('App Store requires Web');
-  const meta = await Bun.file(join(chrona.paths.module, 'meta.json')).json();
-  const assets = { javascript: await Bun.file(join(chrona.paths.module, 'dist/page.js')).text(), css: await Bun.file(join(chrona.paths.module, 'dist/page.css')).text() };
-  await chrona.call({ moduleId: web, tool: 'page-set' }, {
-    id: 'main', title: meta.title, description: meta.descriptionEn, ...('icon' in meta ? { icon: meta.icon } : {}),
-    localizations: { 'zh-CN': { title: meta.titleZh, description: meta.description } },
-    layout: 'document', match: { slot: 'apps.tab' }, props: { showAppStatus: true }, tools: storeTools, ...assets,
-  });
-  await chrona.call({ moduleId: web, tool: 'page-set' }, {
-    id: 'library', title: 'My apps', localizations: { 'zh-CN': { title: '我的应用' } },
-    layout: 'document', match: { slot: 'apps.home' }, props: { library: true, showAppStatus: true }, tools: storeTools, ...assets,
-  });
-  return {};
-});
 
 on('tool', async event => {
   const caller = event.caller;

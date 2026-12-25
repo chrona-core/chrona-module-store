@@ -214,7 +214,7 @@ test('[STORE-006] [STORE-007] [DEVICE-005] [DEVICE-006] migrates the official De
     }
     const old = gitAt(oldRepo, 'rev-parse', 'HEAD');
     const rewritten = gitAt(clean, 'rev-parse', 'HEAD');
-    const config = join(clean, 'build.config.ts');
+    const config = join(clean, 'module.config.ts');
     const declaration = await Bun.file(config).text();
     const helper = await Bun.file(join(workspace, 'release/device-access/dist/chrona-tsnet-linux-x64')).bytes();
     const digest = createHash('sha256').update(helper).digest('hex');
@@ -514,11 +514,7 @@ test('[STORE-026] [JOURNEY-018] [JOURNEY-019] [WEB-041] [WEB-062] [WEB-063] [STO
     catalog.applications['missing-commit'] = { ...catalog.applications.files, title: 'Missing commit', commit: '0'.repeat(40) };
     catalog.applications['unavailable-fixture'] = { ...catalog.applications.files, title: 'Unavailable fixture',
       unavailable: 'Fixture release is unavailable.', unavailableEn: 'Fixture release is unavailable.' };
-    const build = join(storeSource, 'build.config.ts');
-    const digest = async () => createHash('sha256').update(await Bun.file(catalogFile).bytes()).digest('hex');
-    const previousDigest = await digest();
     await Bun.write(catalogFile, JSON.stringify(catalog, null, 2) + '\n');
-    await Bun.write(build, (await Bun.file(build).text()).replace(previousDigest, await digest()));
     const customSource = join(instance.root, 'custom-git-source');
     const customUrl = 'https://github.com/fixture/chrona-module-custom-app';
     const customCommit = await toolProject(customSource, 'custom-app');
